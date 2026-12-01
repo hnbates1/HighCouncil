@@ -1,1 +1,42 @@
 # HighCouncil
+
+HighCouncil runs a structured debate between independent participants. Each one answers before seeing the others, then critiques, then rebuts or revises. The synthesis keeps unresolved disagreements, minority positions, uncertainty, and the claims each participant made. It does not pick a winner by vote.
+
+v0 is a local Python package. It does not call a paid model API. The demo uses scripted participants. A human-relayed transport for ChatGPT or Grok subscriptions can be attached later through the participant adapter (`docs/adapter-interface.md`). SQLite is the source of truth. Senselab, if used, is an optional knowledge sink and is not imported here.
+
+The repository license is not decided. This tree does not add one.
+
+## Run the demo
+
+```bash
+pip install -e ".[dev]"
+highcouncil debate "Which civilization would prevail?" --fake
+```
+
+Useful environment variables (see `.env.example`):
+
+- `HIGHCOUNCIL_DB` — SQLite file. Default `highcouncil.db`.
+- `HIGHCOUNCIL_MAX_ROUNDS` — 1 to 3. Default 3.
+- `HIGHCOUNCIL_MAX_TURNS` — 1 to 64. Default 24.
+- `HIGHCOUNCIL_BUDGET_UNITS` — abstract cost ceiling. Default 100.
+
+Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those variables. Do not put API keys in the environment for v0; nothing reads them.
+
+## Tests
+
+```bash
+pytest
+ruff check .
+ruff format --check .
+python scripts/scan_secrets.py
+```
+
+## Layout
+
+- `highcouncil/coordinator.py` — protocol, limits, budget, resume
+- `highcouncil/models.py` — questions, participants, turns, rounds, synthesis
+- `highcouncil/adapter.py` — transport interface
+- `highcouncil/fake.py` — deterministic adapter
+- `highcouncil/store.py` — SQLAlchemy / SQLite
+- `highcouncil/knowledge.py` — `KnowledgeSink` and the null default
+- `docs/adr/0001-transport-agnostic-coordinator.md` — the v0 decision
