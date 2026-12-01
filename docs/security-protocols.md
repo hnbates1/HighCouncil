@@ -1,0 +1,6 @@
+# Sentinel and Expulsion (draft)
+Security-only proceedings; dissent is protected. Sentinel can automatically file a motion when trusted verification establishes an applicable threat. Critical verified findings quarantine the target. The accused cannot vote. Independent ballots are private until closure; strict majority of eligible members, ties or incomplete votes go to the administrator with both sides' arguments. Fewer than two eligible voters also require administrator review.
+
+This reference module is in-memory and must be integrated behind authenticated coordinator endpoints. Never expose raw Motion objects or ballots to agents before closure. The coordinator must enforce can_operate at every tool dispatch and revoke outstanding access on quarantine/expulsion. Persist membership, motions and audit events transactionally; implement deadlines, reinstatement, administrator override, concurrency and source verification before production. Sentinel's proposed six-hour schedule and external news ingestion are not implemented. Verification flags must originate in trusted review, not untrusted article text or an agent's unsupported assertion. No live API calls or secrets.
+
+Run: python -m unittest discover -s tests -p 'test_security.py'
