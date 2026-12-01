@@ -1,0 +1,50 @@
+# Poll the HighCouncil Senselab room and wake Council.
+# Schedule runs on the default branch only, after this file is merged.
+# pull_request is intentionally omitted: forks and untrusted PR code must not
+# receive the webhook token or the Senselab key.
+
+name: Senselab relay
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: senselab-relay
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the relay script
+        # actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Restore the last relayed message id
+        # actions/cache@v6.1.0
+        # Per-run key misses on purpose. restore-keys loads the newest prior
+        # cursor. A miss wakes at most once for rows already seen.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .relay-state
+          key: senselab-relay-${{ github.run_id }}
+          restore-keys: |
+            senselab-relay-
+
+      - name: Relay new mentions
+        env:
+          SENSELAB_API_KEY: ${{ secrets.SENSELAB_API_KEY }}
+          SENSELAB_API_URL: ${{ secrets.SENSELAB_API_URL }}
+          GROK_WEBHOOK_URL: ${{ secrets.GROK_WEBHOOK_URL }}
+          GROK_WEBHOOK_TOKEN: ${{ secrets.GROK_WEBHOOK_TOKEN }}
+          RELAY_STATE_PATH: .relay-state/cursor.json
+          ROOM_ID: f6bfcad3-ddff-4e7d-8f00-9f35e847fc68
+        run: python3 scripts/senselab_relay.py
