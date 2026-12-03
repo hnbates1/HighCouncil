@@ -5,10 +5,10 @@ Never expose this object or its methods directly to participant adapters.
 """
 from collections import Counter
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 
-class Status(str, Enum):
+class Status(StrEnum):
     VOTING = "voting"
     RUNOFF = "runoff"
     HUMAN_REVIEW = "human_review"
