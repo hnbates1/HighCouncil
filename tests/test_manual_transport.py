@@ -103,7 +103,7 @@ class ManualTests(_Case):
             [{"task_id": "legacy", "prompt": "old prompt"}],
         )
         transport.close()
-        self.assertEqual(Path(self.path).stat().st_mode & 0o777, 0o600)
+        _assert_private_file(self, Path(self.path))
 
     def test_quoted_agent_does_not_match_other_rows(self):
         transport = self.open()
@@ -403,6 +403,9 @@ class ManualJsonTests(_Case):
 
 
 class ManualPermissionTests(_Case):
+    @unittest.skipUnless(
+        os.name == "posix", "POSIX mode bits are the privacy check on Unix and macOS"
+    )
     def test_created_database_and_directory_are_private_under_a_permissive_umask(self):
         previous = os.umask(0)
         try:
@@ -417,6 +420,9 @@ class ManualPermissionTests(_Case):
         self.assertEqual(parent.stat().st_mode & 0o777, 0o700)
         self.assertTrue(stat.S_ISREG(path.stat().st_mode))
 
+    @unittest.skipUnless(
+        os.name == "posix", "POSIX mode bits are the privacy check on Unix and macOS"
+    )
     def test_existing_directory_mode_is_left_alone(self):
         parent = Path(self.tmp.name) / "shared"
         parent.mkdir()
@@ -427,6 +433,9 @@ class ManualPermissionTests(_Case):
         self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
+    @unittest.skipUnless(
+        os.name == "posix", "POSIX mode bits are the privacy check on Unix and macOS"
+    )
     def test_reopen_tightens_a_world_readable_file(self):
         transport = self.open()
         transport.close()
@@ -443,6 +452,17 @@ class ManualPermissionTests(_Case):
         with self.assertRaises(OSError):
             ManualTransport(str(link))
         self.assertEqual(real.read_text(encoding="utf-8"), "keep")
+
+
+def _assert_private_file(case: unittest.TestCase, path: Path) -> None:
+    if os.name == "nt":
+        from highcouncil.windows_acl import assert_private
+
+        assert_private(path, is_dir=False)
+        return
+    mode = path.stat().st_mode
+    case.assertTrue(stat.S_ISREG(mode))
+    case.assertEqual(mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":
