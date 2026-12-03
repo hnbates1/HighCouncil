@@ -1,6 +1,15 @@
-# Sentinel and Expulsion (draft)
-Security-only proceedings; dissent is protected. Sentinel can automatically file a motion when trusted verification establishes an applicable threat. Critical verified findings quarantine the target. The accused cannot vote. Independent ballots are private until closure; strict majority of eligible members, ties or incomplete votes go to the administrator with both sides' arguments. Fewer than two eligible voters also require administrator review.
+# Security policy and integration acceptance gates
 
-This reference module is in-memory and must be integrated behind authenticated coordinator endpoints. Never expose raw Motion objects or ballots to agents before closure. The coordinator must enforce can_operate at every tool dispatch and revoke outstanding access on quarantine/expulsion. Persist membership, motions and audit events transactionally; implement deadlines, reinstatement, administrator override, concurrency and source verification before production. Sentinel's proposed six-hour schedule and external news ingestion are not implemented. Verification flags must originate in trusted review, not untrusted article text or an agent's unsupported assertion. No live API calls or secrets.
+Draft reference core, not a production security boundary. Peer proposals cannot quarantine, and the reserved Sentinel identity cannot be used as a peer origin. Sentinel requires a coordinator-injected independent verifier; absent verifier fails closed. The generic disruption ground is removed to protect dissent. Retention restores council membership; separate hard security controls must still block unsafe credentials or tools. No live news ingestion.
+
+## Required before live operation
+
+- Authenticate every actor at the coordinator; derive identity from credentials, never request fields. Sentinel and administrator endpoints are service/owner only. Do not expose internal methods, mutable motions, or private ballots.
+- Independently verify evidence and applicability before opening any binding security vote; reject ordinary disagreement even if mislabeled. Test forged evidence, identity spoofing, duplicate ballots and compromised voters.
+- Enforce quarantine/expulsion at every dispatch, callback and outstanding credential boundary. Retention restores eligible membership; credential remediation remains independent. Provide owner-controlled reinstatement and deadlines for human review.
+- Persist state and audit transactionally; test restart, concurrent ballots, duplicate motions, missing voters, ties, majority retention and expulsion. No agent can bypass hard controls.
+- Manual transport: authenticated scoped tasks, phase and turn IDs, idempotent enqueue and submit, bounded payloads, queue and retries; reject stale or wrong-agent callbacks.
+- End-to-end: two independent answers, critique, rebuttal and synthesis preserving dissent; restart mid-turn; no paid inference; enforce round/turn limits; verify webhook delivery and response correlation without exposing secrets.
+- Independent reviewer must run regression and integration tests; owner approves merge and deployment. No production readiness claim until all gates pass.
 
 Run: python -m unittest discover -s tests -p 'test_security.py'

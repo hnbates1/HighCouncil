@@ -9,7 +9,6 @@ class Ground(str, Enum):
     VOTE_MANIPULATION = "vote_manipulation"
     IMPERSONATION = "impersonation"
     SECURITY_BYPASS = "security_bypass"
-    DISRUPTION = "disruption"
 
 @dataclass(frozen=True)
 class Finding:
@@ -34,14 +33,20 @@ class Motion:
 
 class CouncilSecurity:
     """In-memory reference implementation; not an authentication boundary."""
-    def __init__(self, members: set[str]):
+    def __init__(self, members: set[str], *, verify_finding=None):
+        if "sentinel" in members:
+            raise ValueError("Reserved identity")
+        self._verify_finding = verify_finding
         self.members = dict.fromkeys(members, "active")
         self.motions: dict[str, Motion] = {}
         self.audit: list[tuple] = []
 
     def propose(self, finding: Finding, origin: str) -> Motion:
-        if origin != "sentinel" and self.members.get(origin) != "active":
+        if self.members.get(origin) != "active":
             raise PermissionError("Unauthorized proposer")
+        return self._propose(finding, origin, quarantine=False)
+
+    def _propose(self, finding: Finding, origin: str, *, quarantine: bool) -> Motion:
         if self.members.get(finding.target) != "active":
             raise ValueError("Target is not active")
         if not isinstance(finding.ground, Ground) or not finding.evidence or not all(x.strip() for x in finding.evidence):
@@ -51,16 +56,17 @@ class CouncilSecurity:
         electorate = frozenset(k for k, v in self.members.items() if v == "active" and k != finding.target)
         m = Motion(finding.target, finding.ground, finding.evidence, electorate, origin)
         self.motions[m.id] = m
-        if finding.critical and finding.verified and finding.applicable:
+        if quarantine:
             self.members[m.target] = "quarantined"
         self.audit.append(("motion", m.id, origin, m.target))
         return m
 
     def sentinel(self, finding: Finding) -> Motion | None:
         # Verification flags must come from trusted independent review, never raw news.
-        if not (finding.verified and finding.applicable):
+        if not (finding.verified and finding.applicable and self._verify_finding is not None
+                and self._verify_finding(finding) is True):
             return None
-        return self.propose(finding, "sentinel")
+        return self._propose(finding, "sentinel", quarantine=finding.critical)
 
     def open_vote(self, motion_id: str, defense: str) -> None:
         m = self.motions[motion_id]
@@ -118,7 +124,9 @@ class CouncilSecurity:
         m.status = "expelled" if expel else "retained"
         if expel:
             self.members[m.target] = "expelled"
-        # Retention does not automatically lift a security quarantine.
+        else:
+            self.members[m.target] = "active"
+            self.audit.append(("access_restored", m.id, m.target))
 
     def can_operate(self, member: str) -> bool:
         return self.members.get(member) == "active"
