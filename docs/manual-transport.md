@@ -2,7 +2,7 @@
 
 HighCouncil can run a debate without a paid model API. The coordinator writes each prompt to a local queue. You paste that prompt into a ChatGPT or Grok subscription, then paste the model's JSON back. The coordinator checks the phase shape, enforces the round, turn, and budget limits, and writes the synthesis. Debaters have no tools.
 
-The queue file and the debate file are separate. Both are created mode 0600. A directory created for either of them is mode 0700.
+The queue file and the debate file are separate. On Linux and macOS both are created mode 0600, and a directory created for either of them is mode 0700. On Windows both get a protected DACL that grants full control only to the current user. Symlinks are refused. If the file cannot be made private, the command exits 1 and does not start the debate.
 
 ## Setup
 
@@ -29,7 +29,7 @@ Useful optional settings (see `.env.example`):
 ## Start
 
 ```bash
-highcouncil debate "Which civilization would prevail?" --manual
+python -m highcouncil debate "Which civilization would prevail?" --manual
 ```
 
 Participants are labelled `chatgpt` and `grok`. The command prints `debate_id`, `status=awaiting_participant`, and one line per waiting turn:
@@ -68,11 +68,20 @@ Use the task id as the idempotency key. Submitting that key again prints the ori
 ## Continue
 
 ```bash
-highcouncil debate --manual --resume DEBATE_ID
+python -m highcouncil debate --manual --resume DEBATE_ID
 ```
 
 Repeat until `status=completed`. The printed synthesis lists unresolved disagreements, minority positions, uncertainty, and each participant's claims. It is not a vote. Two answers that still disagree finish as `no definitive conclusion`.
 
-Exit code 0 is a completed debate. Exit code 2 means the turn cap or the cost budget stopped it (`aborted_limits` or `aborted_budget`). With the default manual cost of 0, the budget does not stop a subscription debate. A configured `HIGHCOUNCIL_MANUAL_TTL_SECONDS` fails a turn that is still unanswered when the time is up. The coordinator does not retry a failed payload.
+`python -m highcouncil debate` uses the same exit codes on Linux, macOS, and Windows:
+
+- `0` — completed
+- `1` — usage, a missing token, or a runtime error such as a database that could not be made private
+- `2` — the turn cap or the cost budget stopped the debate (`aborted_limits` or `aborted_budget`)
+- `3` — waiting for a pasted answer
+
+Exit 1 rather than 3 means the process never reached the wait. A database permission failure is that case. With the default manual cost of 0, the budget does not stop a subscription debate. A configured `HIGHCOUNCIL_MANUAL_TTL_SECONDS` fails a turn that is still unanswered when the time is up. The coordinator does not retry a failed payload.
+
+The queue CLI (`python -m highcouncil.manual_transport`) uses `0` for success, `1` when the token is missing or wrong, and `2` when the payload or the path is rejected.
 
 Independent prompts are built without the other participant's text. Later phases include that text as delimited, untrusted data.

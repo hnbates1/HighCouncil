@@ -4,13 +4,15 @@ HighCouncil runs a structured debate between independent participants. Each one 
 
 v0 is a local Python package. It does not call a paid model API. The demo uses scripted participants. A human can also relay ChatGPT and Grok subscriptions through the manual queue (`docs/manual-transport.md`). SQLite is the source of truth. Senselab, if used, is an optional knowledge sink and is not imported here.
 
+Supported platforms are Linux, macOS, and Windows. Tested Python versions are 3.12 and 3.14 (`requires-python` is `>=3.12`). There is no shell script. The entry point is `python -m highcouncil`, which works in Git Bash, PowerShell, and a Unix shell. Database files are private to the current user: mode 0600 on Linux and macOS, and a protected DACL for that user on Windows. SQLite does the file locking. The process does not use `fcntl`, `msvcrt`, or POSIX signals.
+
 The repository license is not decided. This tree does not add one.
 
 ## Run the demo
 
 ```bash
-pip install -e ".[dev]"
-highcouncil debate "Which civilization would prevail?" --fake
+python -m pip install -e ".[dev]"
+python -m highcouncil debate "Which civilization would prevail?" --fake
 ```
 
 Useful environment variables (see `.env.example`):
@@ -24,14 +26,21 @@ Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those
 
 ## Manual debate
 
-`highcouncil debate "Which civilization would prevail?" --manual` queues prompts for participants labelled `chatgpt` and `grok`. You paste each prompt into that subscription and submit the JSON back. The steps, the token check, and the limits are in `docs/manual-transport.md`. `HIGHCOUNCIL_TRANSPORT_TOKEN` must be set or the manual command fails closed. Do not commit that token.
+`python -m highcouncil debate "Which civilization would prevail?" --manual` queues prompts for participants labelled `chatgpt` and `grok`. You paste each prompt into that subscription and submit the JSON back. The steps, the token check, and the limits are in `docs/manual-transport.md`. `HIGHCOUNCIL_TRANSPORT_TOKEN` must be set or the manual command fails closed. Do not commit that token.
+
+`python -m highcouncil debate` exit codes, on every OS:
+
+- `0` — the debate completed
+- `1` — usage, authentication, or a runtime error, including a database that could not be made private
+- `2` — the turn cap or the cost budget stopped the debate
+- `3` — waiting for a person to submit an answer
 
 ## Tests
 
 ```bash
-pytest
-ruff check .
-ruff format --check .
+python -m pytest -q
+python -m ruff check .
+python -m ruff format --check .
 python scripts/scan_secrets.py
 ```
 
