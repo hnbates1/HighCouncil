@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import DateTime, Float, ForeignKey, String, Text, create_engine, event, select
@@ -18,6 +19,11 @@ from highcouncil.models import (
     Synthesis,
     Turn,
     TurnStatus,
+)
+from highcouncil.sqliteutil import (
+    prepare_sqlite_file,
+    sqlite_path_from_url,
+    tighten_sqlite_file,
 )
 
 
@@ -103,6 +109,9 @@ class AuditRow(Base):
 
 class DebateStore:
     def __init__(self, url: str) -> None:
+        db_path = sqlite_path_from_url(url)
+        if db_path is not None:
+            prepare_sqlite_file(db_path)
         self.engine = create_engine(url, future=True, connect_args={"check_same_thread": False})
 
         @event.listens_for(self.engine, "connect")
@@ -112,6 +121,8 @@ class DebateStore:
             cursor.close()
 
         Base.metadata.create_all(self.engine)
+        if db_path is not None:
+            tighten_sqlite_file(Path(db_path))
         self._session = sessionmaker(bind=self.engine, expire_on_commit=False, future=True)
 
     def create_debate(

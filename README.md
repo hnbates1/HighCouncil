@@ -2,7 +2,7 @@
 
 HighCouncil runs a structured debate between independent participants. Each one answers before seeing the others, then critiques, then rebuts or revises. The synthesis keeps unresolved disagreements, minority positions, uncertainty, and the claims each participant made. It does not pick a winner by vote.
 
-v0 is a local Python package. It does not call a paid model API. The demo uses scripted participants. A human-relayed transport for ChatGPT or Grok subscriptions can be attached later through the participant adapter (`docs/adapter-interface.md`). SQLite is the source of truth. Senselab, if used, is an optional knowledge sink and is not imported here.
+v0 is a local Python package. It does not call a paid model API. The demo uses scripted participants. A human can also relay ChatGPT and Grok subscriptions through the manual queue (`docs/manual-transport.md`). SQLite is the source of truth. Senselab, if used, is an optional knowledge sink and is not imported here.
 
 The repository license is not decided. This tree does not add one.
 
@@ -20,7 +20,11 @@ Useful environment variables (see `.env.example`):
 - `HIGHCOUNCIL_MAX_TURNS` — 1 to 64. Default 24.
 - `HIGHCOUNCIL_BUDGET_UNITS` — abstract cost ceiling. Default 100.
 
-Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those variables. Do not put API keys in the environment for v0; nothing reads them.
+Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those variables. Do not put API keys in the environment for v0; nothing reads a provider key.
+
+## Manual debate
+
+`highcouncil debate "Which civilization would prevail?" --manual` queues prompts for participants labelled `chatgpt` and `grok`. You paste each prompt into that subscription and submit the JSON back. The steps, the token check, and the limits are in `docs/manual-transport.md`. `HIGHCOUNCIL_TRANSPORT_TOKEN` must be set or the manual command fails closed. Do not commit that token.
 
 ## Tests
 
@@ -36,6 +40,7 @@ python scripts/scan_secrets.py
 - `highcouncil/coordinator.py` — protocol, limits, budget, resume
 - `highcouncil/models.py` — questions, participants, turns, rounds, synthesis
 - `highcouncil/adapter.py` — transport interface
+- `highcouncil/adapters/manual.py` — subscription queue adapter
 - `highcouncil/fake.py` — deterministic adapter
 - `highcouncil/store.py` — SQLAlchemy / SQLite
 - `highcouncil/knowledge.py` — `KnowledgeSink` and the null default

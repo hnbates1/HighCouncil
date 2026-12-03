@@ -8,4 +8,6 @@ The queue is bounded. `HIGHCOUNCIL_MAX_PENDING_TASKS` (default 100, ceiling 1000
 
 Human-mediated submissions are not cryptographic proof of model authorship. No paid calls, third-party packages, or hosting are required for this module.
 
+How a person runs a debate with this queue: `docs/manual-transport.md`.
+
 Run tests: `python -m unittest discover -s tests -p 'test_*.py'`

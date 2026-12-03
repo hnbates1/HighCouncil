@@ -13,6 +13,18 @@ from pathlib import Path
 _SIDECARS = ("-journal", "-wal", "-shm")
 
 
+def sqlite_path_from_url(url: str) -> str | None:
+    """Return the filesystem path for a SQLAlchemy SQLite URL, or None for memory."""
+
+    prefix = "sqlite:///"
+    if not url.startswith(prefix):
+        return None
+    path = url[len(prefix) :].split("?", 1)[0]
+    if path in {"", ":memory:"} or path.startswith("file:"):
+        return None
+    return path
+
+
 def prepare_sqlite_file(path: str) -> None:
     """Create ``path`` as a private regular file, including a private parent if needed."""
 
