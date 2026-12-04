@@ -126,12 +126,8 @@ def _run_manual(args: argparse.Namespace) -> int:
                 or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", item) for item in ids)
             ):
                 raise ValueError("provide at least two distinct valid participant IDs")
-            participants = [
-                Participant(id=item, label=item, adapter_key=item) for item in ids
-            ]
-        adapters = {
-            p.adapter_key: ManualTransportAdapter(transport, p.id) for p in participants
-        }
+            participants = [Participant(id=item, label=item, adapter_key=item) for item in ids]
+        adapters = {p.adapter_key: ManualTransportAdapter(transport, p.id) for p in participants}
         coordinator = Coordinator(store, adapters)
         if args.resume:
             debate = asyncio.run(coordinator.resume(args.resume))
