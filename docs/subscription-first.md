@@ -6,7 +6,7 @@ Human commands (`pending`, `export`, `submit`) require `HIGHCOUNCIL_TRANSPORT_TO
 
 The queue file is private to the current user. On Linux and macOS that is mode 0600, and a directory created for it is mode 0700. On Windows the file and any directory created for it get a protected DACL granting full control only to the current user. Symlinks are refused on every platform. The check fails closed when it cannot make the file private.
 
-Manual CLI exit codes: 0 the command finished, 1 the token is missing or wrong, 2 the payload or the database path was rejected.
+Manual CLI exit codes, on Linux, macOS, and Windows: 0 the command finished, 1 the token is missing or wrong, 2 the payload or the database path was rejected. A pasted answer is read as UTF-8, including from stdin. There is no shell script; run `python -m highcouncil.manual_transport`.
 
 The queue is bounded. `HIGHCOUNCIL_MAX_PENDING_TASKS` (default 100, ceiling 100000) caps pending rows. `HIGHCOUNCIL_MAX_PAYLOAD_BYTES` (default 200000, ceiling 2000000) caps prompt and submission size in UTF-8 bytes. Over-cap calls raise `ValueError` and do not insert. A submission idempotency key makes a repeat return the original result instead of recording it again. One markdown code fence wrapped around the submission is stripped. Invalid JSON raises `ValueError` (`Invalid JSON: ...`), not `JSONDecodeError`.
 
