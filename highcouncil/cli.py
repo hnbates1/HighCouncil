@@ -6,6 +6,7 @@ Neither path calls a paid model API.
 import argparse
 import asyncio
 import os
+import re
 import sys
 
 from highcouncil.adapters.manual import ManualTransportAdapter
@@ -38,8 +39,9 @@ def main(argv: list[str] | None = None) -> int:
     debate.add_argument(
         "--manual",
         action="store_true",
-        help="relay chatgpt and grok turns through the manual queue",
+        help="relay participant turns through the manual queue",
     )
+    debate.add_argument("--participants", nargs="+", help="manual participant IDs for a new debate")
     debate.add_argument("--resume", default=None, help="continue a manual debate id")
     debate.add_argument("--db", default=None, help="SQLite file path (env HIGHCOUNCIL_DB)")
     debate.add_argument(
@@ -57,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run_debate(args: argparse.Namespace) -> int:
+    if args.participants and (not args.manual or args.resume):
+        print("--participants requires a new manual debate", file=sys.stderr)
+        return EXIT_ERROR
     if args.resume and not args.manual:
         print("resume requires --manual", file=sys.stderr)
         return EXIT_ERROR
@@ -111,18 +116,26 @@ def _run_manual(args: argparse.Namespace) -> int:
     try:
         db_path = args.db or os.environ.get("HIGHCOUNCIL_DB") or "highcouncil.db"
         store = DebateStore(_sqlite_url(db_path))
+        if args.resume:
+            participants = store.load(args.resume).participants
+        else:
+            ids = args.participants or ["chatgpt", "grok"]
+            if (
+                len(ids) < 2
+                or len(set(ids)) != len(ids)
+                or any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", item) for item in ids)
+            ):
+                raise ValueError("provide at least two distinct valid participant IDs")
+            participants = [
+                Participant(id=item, label=item, adapter_key=item) for item in ids
+            ]
         adapters = {
-            "chatgpt": ManualTransportAdapter(transport, "chatgpt"),
-            "grok": ManualTransportAdapter(transport, "grok"),
+            p.adapter_key: ManualTransportAdapter(transport, p.id) for p in participants
         }
         coordinator = Coordinator(store, adapters)
         if args.resume:
             debate = asyncio.run(coordinator.resume(args.resume))
         else:
-            participants = [
-                Participant(id="chatgpt", label="chatgpt", adapter_key="chatgpt"),
-                Participant(id="grok", label="grok", adapter_key="grok"),
-            ]
             debate = asyncio.run(coordinator.start(args.question, participants, limits))
     except (KeyError, OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
