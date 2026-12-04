@@ -33,11 +33,14 @@ def run_debate(
     adapter_options: dict | None = None,
     sink=None,
     gate=None,
+    source_decisions=None,
 ) -> tuple[Debate, dict[str, FakeAdapter], DebateStore]:
     chosen = ids or list(scripts)
     adapters = adapters_for(scripts, **(adapter_options or {}))
     store = DebateStore(url)
-    coordinator = Coordinator(store, adapters, sink=sink, gate=gate)
+    coordinator = Coordinator(
+        store, adapters, sink=sink, gate=gate, source_decisions=source_decisions
+    )
     debate = asyncio.run(
         coordinator.start(question, participants(*chosen), limits or DebateLimits())
     )

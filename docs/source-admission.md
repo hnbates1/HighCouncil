@@ -2,14 +2,19 @@
 
 Sources attach to a specific claim and submitting participant. Independent
 reviewers assess authenticity, relevance, methodology, currency and credibility.
-They provide a documented reason and disclose whether they inspected the source.
-No self-review or duplicate votes. Reviews remain sealed until closure.
+They provide a documented reason and may claim they inspected the source.
+That claim is audit data. It does not authorize acceptance. Acceptance counts
+only after the owner credential, distinct from every member credential,
+confirms the inspection. A reviewer's token cannot confirm it. No self-review,
+forged reviewer identity, or duplicate votes. Reviews remain sealed until closure.
 
 A strict majority of the entire eligible reviewer roster accepts or rejects.
-Conflicting votes without a majority are disputed; insufficient evidence or
-participation otherwise leaves the source unverified. Only accepted sources
-may be described as admitted evidence. Rejected sources and reviews remain
-in the audit record. Replacement or appeal requires a new linked review round.
+Unconfirmed accepts do not count toward that majority. Conflicting counted
+votes without a majority are disputed; insufficient evidence or participation
+otherwise leaves the source unverified. Only accepted sources may be described
+as admitted evidence. Rejected, disputed, and unverified outcomes stay in the
+record, and the claims themselves are not deleted. Replacement or appeal
+requires a new linked review round.
 
 This module is an in-memory policy primitive, not a completed debate phase.
 The trusted coordinator must authenticate identities, establish independent

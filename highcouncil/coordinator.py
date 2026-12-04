@@ -13,10 +13,12 @@ continues. The machine does not add rounds when a participant keeps
 changing position, and it does not retry a failed payload.
 """
 
+from collections.abc import Mapping
 from uuid import uuid4
 
 from highcouncil.adapter import AllowAllGate, ParticipantAdapter, ParticipationGate
 from highcouncil.budget import BudgetGuard
+from highcouncil.evidence import Decision, annotate_sources
 from highcouncil.knowledge import KnowledgeSink, NullKnowledgeSink
 from highcouncil.models import (
     PHASE_ORDER,
@@ -47,11 +49,13 @@ class Coordinator:
         *,
         sink: KnowledgeSink | None = None,
         gate: ParticipationGate | None = None,
+        source_decisions: Mapping[str, Decision] | None = None,
     ) -> None:
         self.store = store
         self.adapters = adapters
         self.sink = sink if sink is not None else NullKnowledgeSink()
         self.gate = gate if gate is not None else AllowAllGate()
+        self.source_decisions = source_decisions
 
     async def start(
         self,
@@ -429,7 +433,9 @@ class Coordinator:
     ) -> Debate:
         self.store.set_status(debate_id, status, error)
         debate = self.store.load(debate_id)
-        synthesis = build_synthesis(debate, partial=partial)
+        synthesis = annotate_sources(
+            build_synthesis(debate, partial=partial), self.source_decisions
+        )
         self.store.save_synthesis(debate_id, synthesis)
         self.store.audit(debate_id, "synthesis_written", status.value)
         self._publish(debate_id)
