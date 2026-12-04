@@ -47,7 +47,9 @@ class Coordinator:
         *,
         sink: KnowledgeSink | None = None,
         gate: ParticipationGate | None = None,
+        elections=None,
     ) -> None:
+        self.elections = elections
         self.store = store
         self.adapters = adapters
         self.sink = sink if sink is not None else NullKnowledgeSink()
@@ -77,6 +79,17 @@ class Coordinator:
                 "no participant is allowed to speak",
                 partial=True,
             )
+        if self.elections is not None:
+            from highcouncil.election import Status
+
+            try:
+                election = self.elections.status(debate_id)
+            except KeyError:
+                return debate
+            if election['status'] != Status.ELECTED:
+                return debate
+            if not self.gate.allow(election['winner']):
+                return debate
         self.store.set_status(debate_id, DebateStatus.running)
         phases = PHASE_ORDER[: debate.limits.max_rounds]
         for index, phase in enumerate(phases, start=1):

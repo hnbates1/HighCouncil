@@ -1,0 +1,9 @@
+# Topic Council Head election
+
+Election is the default for each topic. The trusted coordinator supplies a frozen roster of authenticated eligible voters and qualified willing nominees after capability assessments. Each voter may cast one ballot per round, including for itself. Majority means more than half of the entire eligible roster. With full participation and no majority, the top two enter one runoff. A cutoff tie, incomplete participation without majority, or inconclusive runoff goes to the human owner. No arbitrary alphabetical tie breaking.
+
+The Head coordinates research and synthesis but has no extra vote, security override, or right to suppress dissent. The role expires with the topic.
+
+The election service uses a private SQLite event log, distinct provisioned bearer credentials, owner-only round closure and audit, persisted deadlines, and generation/round checks against stale ballots. Owner can explicitly replace an election, retaining prior audit events. Transactions serialize mutations. Credentials must be provisioned securely outside the database.
+
+Pass an ElectionService to Coordinator(elections=service) to enable the pre-debate gate. Start returns a debate ID without issuing turns until the owner creates and completes its election; resume then checks the elected Head against the participation gate. Existing callers without the service retain legacy behavior. The CLI and adapter ballot collection are not wired yet. A replacement election is owner initiated; automatic scheduling and revocation of active voters remain pending. The Head does not yet receive a special synthesis prompt. Database protection depends on sqliteutil, including the pending Windows fix. Do not expose the service directly to untrusted code. Tests require execution and independent review before merge.
