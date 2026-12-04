@@ -80,16 +80,10 @@ class Coordinator:
                 partial=True,
             )
         if self.elections is not None:
-            from highcouncil.election import Status
-
-            try:
-                election = self.elections.status(debate_id)
-            except KeyError:
-                return debate
-            if election['status'] != Status.ELECTED:
-                return debate
-            if not self.gate.allow(election['winner']):
-                return debate
+            blocked = self._election_block(debate)
+            if blocked is not None:
+                self.store.audit(debate_id, "election_blocked", blocked)
+                return self.store.load(debate_id)
         self.store.set_status(debate_id, DebateStatus.running)
         phases = PHASE_ORDER[: debate.limits.max_rounds]
         for index, phase in enumerate(phases, start=1):
@@ -97,6 +91,26 @@ class Coordinator:
             if outcome != "done":
                 return self.store.load(debate_id)
         return await self._finish(debate_id, DebateStatus.completed, None, partial=False)
+
+    def _election_block(self, debate: Debate) -> str | None:
+        """Fail closed until an elected head is a participant the gate allows."""
+
+        from highcouncil.election import Status
+
+        try:
+            election = self.elections.status(debate.id)
+        except KeyError:
+            return "no election for this debate"
+        if not isinstance(election, dict):
+            return "election status unavailable"
+        winner = election.get("winner")
+        if election.get("status") != Status.ELECTED:
+            return "election is not complete"
+        if not isinstance(winner, str) or winner not in {item.id for item in debate.participants}:
+            return "elected head is not a debate participant"
+        if not self.gate.allow(winner):
+            return "elected head is not allowed to participate"
+        return None
 
     def _validate(self, participants: list[Participant]) -> None:
         if len(participants) < 2:
