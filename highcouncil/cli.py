@@ -12,7 +12,7 @@ from highcouncil.adapters.manual import ManualTransportAdapter
 from highcouncil.coordinator import Coordinator
 from highcouncil.demo import dissenting_pair
 from highcouncil.fake import FakeAdapter
-from highcouncil.manual_transport import TOKEN_ENV, ManualTransport
+from highcouncil.manual_transport import TOKEN_ENV, ManualTransport, write_text
 from highcouncil.models import Debate, DebateLimits, DebateStatus, Participant, TurnStatus
 from highcouncil.sqliteutil import sqlite_url_for_path
 from highcouncil.store import DebateStore
@@ -58,27 +58,27 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run_debate(args: argparse.Namespace) -> int:
     if args.resume and not args.manual:
-        print("resume requires --manual", file=sys.stderr)
+        write_text(sys.stderr, "resume requires --manual")
         return EXIT_ERROR
     if args.fake and args.manual:
-        print("choose either --fake or --manual", file=sys.stderr)
+        write_text(sys.stderr, "choose either --fake or --manual")
         return EXIT_ERROR
     if args.manual:
         return _run_manual(args)
     if not args.fake:
-        print(
+        write_text(
+            sys.stderr,
             "v0 has no paid provider. Re-run with --fake, or use --manual to relay prompts "
             "through a subscription (see docs/manual-transport.md).",
-            file=sys.stderr,
         )
         return EXIT_ERROR
     if not args.question:
-        print("a question is required", file=sys.stderr)
+        write_text(sys.stderr, "a question is required")
         return EXIT_ERROR
     try:
         limits = _limits(args)
     except ValueError as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return EXIT_ERROR
     db_path = args.db or os.environ.get("HIGHCOUNCIL_DB") or "highcouncil.db"
     store = DebateStore(_sqlite_url(db_path))
@@ -97,16 +97,16 @@ def _run_debate(args: argparse.Namespace) -> int:
 
 def _run_manual(args: argparse.Namespace) -> int:
     if not args.resume and not args.question:
-        print("a question is required", file=sys.stderr)
+        write_text(sys.stderr, "a question is required")
         return EXIT_ERROR
     if not os.environ.get(TOKEN_ENV):
-        print(f"{TOKEN_ENV} is unset", file=sys.stderr)
+        write_text(sys.stderr, f"{TOKEN_ENV} is unset")
         return EXIT_ERROR
     try:
         limits = _limits(args)
         transport = ManualTransport(_queue_path(args), ttl_seconds=_ttl_from_env())
     except (OSError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return EXIT_ERROR
     try:
         db_path = args.db or os.environ.get("HIGHCOUNCIL_DB") or "highcouncil.db"
@@ -125,7 +125,7 @@ def _run_manual(args: argparse.Namespace) -> int:
             ]
             debate = asyncio.run(coordinator.start(args.question, participants, limits))
     except (KeyError, OSError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return EXIT_ERROR
     finally:
         transport.close()
@@ -133,18 +133,19 @@ def _run_manual(args: argparse.Namespace) -> int:
 
 
 def _report(debate: Debate) -> int:
-    print(f"debate_id={debate.id}")
-    print(f"status={debate.status.value}")
-    print(f"spent_units={debate.spent_units}")
+    write_text(sys.stdout, f"debate_id={debate.id}")
+    write_text(sys.stdout, f"status={debate.status.value}")
+    write_text(sys.stdout, f"spent_units={debate.spent_units}")
     if debate.synthesis is not None:
-        print(debate.synthesis.model_dump_json(indent=2))
+        write_text(sys.stdout, debate.synthesis.model_dump_json(indent=2))
     if debate.status is DebateStatus.awaiting_participant:
         for rnd in debate.rounds:
             for turn in rnd.turns:
                 if turn.status is TurnStatus.pending and turn.request_id:
-                    print(
+                    write_text(
+                        sys.stdout,
                         f"pending agent={turn.participant_id} "
-                        f"task_id={turn.request_id} phase={turn.phase.value}"
+                        f"task_id={turn.request_id} phase={turn.phase.value}",
                     )
         return EXIT_AWAITING
     if debate.status is DebateStatus.completed:
