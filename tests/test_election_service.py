@@ -29,3 +29,27 @@ def test_auth_deadline_restart_and_replacement(tmp_path):
         service.vote("topic", "a", "b", "reason", "token-a", generation=1, round_number=1)
     assert service.status("topic")["generation"] == 2
     assert len(service.audit("topic", "owner")) == 5
+
+
+def test_bad_token_and_bool_generation_fail_closed(tmp_path):
+    now = [50]
+    service = ElectionService(
+        tmp_path / "elections.db",
+        {"a": "token-a", "b": "token-b"},
+        "owner",
+        clock=lambda: now[0],
+    )
+    service.start("topic", {"a", "b"}, {"a", "b"}, "owner", duration=10)
+    with pytest.raises(PermissionError):
+        service.vote("topic", "a", "a", "reason", 1, generation=1, round_number=1)
+    with pytest.raises(PermissionError):
+        service.close("topic", None)
+    with pytest.raises(ValueError):
+        service.vote("topic", "a", "a", "reason", "token-a", generation=True, round_number=True)
+    assert len(service.audit("topic", "owner")) == 1
+    now[0] = 60
+    with pytest.raises(ValueError):
+        service.vote("topic", "b", "b", "reason", "token-b", generation=1, round_number=1)
+    assert service.close("topic", "owner").status == Status.HUMAN_REVIEW
+    with pytest.raises(PermissionError):
+        service.resolve("topic", "a", "token-a")

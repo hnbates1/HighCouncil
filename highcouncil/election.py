@@ -3,6 +3,7 @@
 Call only from trusted coordinator code after authenticating identities.
 Never expose this object or its methods directly to participant adapters.
 """
+
 from collections import Counter
 from dataclasses import dataclass
 from enum import StrEnum
@@ -56,21 +57,23 @@ class Election:
         runoff = self._result.status == Status.RUNOFF
         counts = Counter(candidate for candidate, _ in self._ballots.values())
         tally = tuple(sorted((c, counts[c]) for c in self._candidates))
-        self._history.append(tuple(
-            (v, c, r) for v, (c, r) in sorted(self._ballots.items())
-        ))
+        self._history.append(tuple((v, c, r) for v, (c, r) in sorted(self._ballots.items())))
         ranked = sorted(self._candidates, key=lambda c: (-counts[c], c))
         leader = ranked[0]
         if counts[leader] * 2 > len(self._voters):
             self._result = Result(Status.ELECTED, self._candidates, leader, tally)
         elif len(self._ballots) != len(self._voters) or runoff or len(ranked) < 2:
             self._result = Result(
-                Status.HUMAN_REVIEW, self._candidates, tally=tally,
+                Status.HUMAN_REVIEW,
+                self._candidates,
+                tally=tally,
                 reason="no majority or incomplete participation",
             )
         elif len(ranked) > 2 and counts[ranked[1]] == counts[ranked[2]]:
             self._result = Result(
-                Status.HUMAN_REVIEW, self._candidates, tally=tally,
+                Status.HUMAN_REVIEW,
+                self._candidates,
+                tally=tally,
                 reason="runoff cutoff tie",
             )
         else:
@@ -86,8 +89,11 @@ class Election:
         if candidate not in self._candidates:
             raise ValueError("ineligible candidate")
         self._result = Result(
-            Status.ELECTED, self._candidates, candidate,
-            self._result.tally, "owner resolution",
+            Status.ELECTED,
+            self._candidates,
+            candidate,
+            self._result.tally,
+            "owner resolution",
         )
         return self._result
 
