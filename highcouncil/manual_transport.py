@@ -24,6 +24,7 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TextIO
 from uuid import uuid4
 
 from highcouncil.sqliteutil import prepare_sqlite_file, tighten_sqlite_file
@@ -352,15 +353,15 @@ def main(argv: list[str] | None = None) -> int:
     try:
         transport = ManualTransport(args.db)
     except OSError as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return 2
     try:
         return _dispatch(transport, args)
     except PermissionError as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return 1
     except (OSError, ValueError, sqlite3.Error) as exc:
-        print(str(exc), file=sys.stderr)
+        write_text(sys.stderr, str(exc))
         return 2
     finally:
         transport.close()
@@ -369,10 +370,11 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(transport: ManualTransport, args: argparse.Namespace) -> int:
     token = os.environ.get(PRESENTED_TOKEN_ENV)
     if args.command == "pending":
-        print(json.dumps(transport.pending(args.agent, token=token), ensure_ascii=False))
+        listed = json.dumps(transport.pending(args.agent, token=token), ensure_ascii=False)
+        write_text(sys.stdout, listed)
         return 0
     if args.command == "export":
-        print(transport.export_prompt(args.agent, args.task, token=token))
+        write_text(sys.stdout, transport.export_prompt(args.agent, args.task, token=token))
         return 0
     if args.command == "submit":
         payload = _read_payload(transport, args.payload_file)
@@ -382,15 +384,35 @@ def _dispatch(transport: ManualTransport, args: argparse.Namespace) -> int:
             token=token,
             idempotency_key=args.idempotency_key,
         )
-        print(json.dumps(asdict(result), ensure_ascii=False))
+        write_text(sys.stdout, json.dumps(asdict(result), ensure_ascii=False))
         return 0
-    print("unknown command", file=sys.stderr)
+    write_text(sys.stderr, "unknown command")
     return 2
+
+
+def write_text(stream: TextIO, text: str) -> None:
+    """Write one line as UTF-8. A text stream with no buffer, such as a test capture, gets text."""
+
+    line = text if text.endswith("\n") else text + "\n"
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        stream.write(line)
+        return
+    buffer.write(line.encode("utf-8"))
+    buffer.flush()
 
 
 def _read_payload(transport: ManualTransport, payload_file: str) -> str:
     if payload_file == "-":
-        return sys.stdin.read()
+        raw = sys.stdin.buffer.read()
+        if len(raw) > transport.max_payload_bytes:
+            raise ValueError(
+                f"payload exceeds {transport.max_payload_bytes} bytes (got {len(raw)})"
+            )
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError("payload is not utf-8") from exc
     path = Path(payload_file)
     size = path.stat().st_size
     if size > transport.max_payload_bytes:

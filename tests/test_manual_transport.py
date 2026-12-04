@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -400,6 +401,61 @@ class ManualJsonTests(_Case):
         self.assertEqual(self.rows(transport), 1)
         self.assertEqual(self.rows(transport, "submission_keys"), 1)
         transport.close()
+
+    def test_stdin_payload_is_utf8_and_rejects_other_encodings(self):
+        transport = self.open()
+        task = transport.enqueue("grok", "Evaluate claim")
+        transport.close()
+        os.environ[PRESENTED_TOKEN_ENV] = TOKEN
+        payload = json.dumps({"task_id": task, "response": "café"}, ensure_ascii=False)
+        code, out, _err = self._cli_stdin(
+            [
+                "--db",
+                self.path,
+                "submit",
+                "--agent",
+                "grok",
+                "--idempotency-key",
+                "utf8",
+                "--payload-file",
+                "-",
+            ],
+            payload.encode("utf-8"),
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("café", out)
+        transport = self.open()
+        self.assertEqual(transport.result(task), "café")
+        transport.close()
+        code, _out, err = self._cli_stdin(
+            [
+                "--db",
+                self.path,
+                "submit",
+                "--agent",
+                "grok",
+                "--idempotency-key",
+                "bad-bytes",
+                "--payload-file",
+                "-",
+            ],
+            b"\xff\xfe not utf-8",
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("utf-8", err)
+
+    def _cli_stdin(self, argv: list[str], raw: bytes) -> tuple[int, str, str]:
+        previous = sys.stdin
+        sys.stdin = _ByteStdin(raw)
+        try:
+            return self.cli(argv)
+        finally:
+            sys.stdin = previous
+
+
+class _ByteStdin:
+    def __init__(self, raw: bytes):
+        self.buffer = io.BytesIO(raw)
 
 
 class ManualPermissionTests(_Case):
