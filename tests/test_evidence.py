@@ -114,3 +114,26 @@ def test_rejected_claim_stays_in_synthesis(tmp_path):
 def test_submitter_only_roster_cannot_self_approve():
     item = admission({"a"})
     assert item.close() == Decision.UNVERIFIED
+
+
+def test_two_member_council_accepts_one_owner_confirmed_independent_review():
+    item = admission({"a", "b"})
+    item.review(review("b", inspected=False), "token-b")
+    item.confirm_inspection("b", OWNER)
+    assert item.close() == Decision.ACCEPTED
+    assert len(item.audit()) == 1
+    assert item.inspection_confirmed("b")
+
+
+def test_two_member_council_cannot_accept_unconfirmed_review():
+    item = admission({"a", "b"})
+    item.review(review("b"), "token-b")
+    with pytest.raises(PermissionError):
+        item.confirm_inspection("b", "token-b")
+    assert item.close() == Decision.UNVERIFIED
+
+
+def test_two_member_council_preserves_independent_rejection():
+    item = admission({"a", "b"})
+    item.review(review("b", Vote.REJECT, inspected=False), "token-b")
+    assert item.close() == Decision.REJECTED
