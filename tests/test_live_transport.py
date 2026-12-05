@@ -356,6 +356,28 @@ def test_no_paid_call_without_explicit_opt_in():
         settings({})
 
 
+def test_preflight_never_generates_or_wakes(capsys):
+    from highcouncil.adapters.openai import MODEL
+    from highcouncil.preflight import check
+
+    calls = []
+
+    def http(method, url, headers, body=None):
+        calls.append((method, url))
+        assert method == "GET" and body is None
+        return {"data": [{"id": MODEL}]} if url.endswith("/models") else {"id": ROOM_ID}
+
+    env = {
+        "OPENAI_API_KEY": "test-only",
+        "SENSELAB_API_KEY": "test-only",
+        "GROK_WEBHOOK_URL": "https://grok.example/trigger",
+        "GROK_WEBHOOK_TOKEN": base64.b64encode(b"synthetic-secret-only").decode(),
+    }
+    assert check(env, http=http)
+    assert len(calls) == 2
+    assert "test-only" not in capsys.readouterr().out
+
+
 def test_plain_webhook_acknowledgment_is_not_parsed_as_an_answer(monkeypatch):
     from io import BytesIO
     from types import SimpleNamespace

@@ -1,0 +1,36 @@
+name: No-inference connection check
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: >-
+      github.event.label.name == 'connection-check' &&
+      github.actor == github.repository_owner &&
+      github.event.repository.private == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'codex/openai-grok-senselab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Check credentials without inference
+        env:
+          OPENAI_API_KEY: ${{ secrets.HIGHCOUNCIL_API }}
+          SENSELAB_API_KEY: ${{ secrets.SENSELAB_API_KEY }}
+          GROK_WEBHOOK_URL: ${{ secrets.GROK_WEBHOOK_URL }}
+          GROK_WEBHOOK_TOKEN: ${{ secrets.GROK_WEBHOOK_TOKEN }}
+          GROK_WEBHOOK_AUTH: ${{ vars.GROK_WEBHOOK_AUTH || 'standard' }}
+        run: python -m highcouncil.preflight
