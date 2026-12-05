@@ -12,6 +12,10 @@ from highcouncil.senselab import GROK_ID, RUNNER_ID, Room, Wake
 
 PROTOCOL = "highcouncil.debate.v1"
 RESPONSE_KEYS = {"protocol", "type", "task_id", "debate_id", "phase", "participant_id", "response"}
+# Room clocks need not match the runner. Look back across the task TTL, then
+# still require this task id. A truncated window fails closed below.
+CLOCK_SKEW_SECONDS = 900
+UNCERTAIN = "Grok task delivery uncertain; retry refused"
 
 
 class GrokAdapter:
@@ -47,7 +51,9 @@ class GrokAdapter:
         if time.time() > row["expires"]:
             return self._fail(request_id, "Grok response deadline exceeded")
         try:
-            if row["stage"] == "ready" and self.outbox.claim(request_id):
+            if row["stage"] == "ready":
+                if not self.outbox.claim(request_id):
+                    return self._fail(request_id, UNCERTAIN)
                 task = {
                     "protocol": PROTOCOL,
                     "type": "task",
@@ -82,9 +88,12 @@ class GrokAdapter:
                 self.outbox.wait(request_id, {"message_id": message_id})
                 await asyncio.to_thread(self.wake.send, self.room.room_id, message_id)
                 return TurnResult(status="pending", request_id=request_id)
-            if row["stage"] == "sending":
-                return self._fail(request_id, "Grok task delivery uncertain; retry refused")
-            messages = await asyncio.to_thread(self.room.messages, row["created"] - 5)
+            # Untrusted room text is an answer only after the outbound task is durable.
+            if row["stage"] != "waiting":
+                return self._fail(request_id, UNCERTAIN)
+            messages = await asyncio.to_thread(
+                self.room.messages, row["created"] - CLOCK_SKEW_SECONDS
+            )
             candidates = []
             for message in messages:
                 if not isinstance(message, dict):

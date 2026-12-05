@@ -33,6 +33,19 @@ def settings(env):
     return budget
 
 
+def acquire_runner_lock(path: str) -> sqlite3.Connection:
+    """Hold one exclusive lock for a state directory until the caller closes it."""
+
+    prepare_sqlite_file(path)
+    lock = sqlite3.connect(path, timeout=0)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+    except sqlite3.Error:
+        lock.close()
+        raise
+    return lock
+
+
 async def drive(coordinator, question, limits, *, resume=None, interval=10, timeout=2700):
     participants = [
         Participant(id="openai", label="OpenAI API", adapter_key="openai"),
@@ -76,10 +89,7 @@ def main(argv=None):
         )
         net.credential(os.environ["OPENAI_API_KEY"])
         root = Path(args.state_dir)
-        lock_path = str(root / "runner-lock.db")
-        prepare_sqlite_file(lock_path)
-        lock = sqlite3.connect(lock_path, timeout=0)
-        lock.execute("BEGIN EXCLUSIVE")
+        lock = acquire_runner_lock(str(root / "runner-lock.db"))
         outbox = Outbox(str(root / "outbox.db"))
         store = DebateStore(sqlite_url_for_path(root / "debates.db"))
         adapters = {
@@ -110,10 +120,12 @@ def main(argv=None):
             )
         return 0 if debate.status is DebateStatus.completed else 3
     except net.TransportError as exc:
+        # TransportError text is written to omit URLs, bodies, and credentials.
         print(f"Live run stopped: {exc}", file=sys.stderr)
         return 1
-    except (ValueError, KeyError, OSError, sqlite3.Error):
-        # Validation errors can contain the supplied prompt; never put them in public logs.
+    except Exception:
+        # Other errors can quote the prompt or a provider payload. Public Actions
+        # logs must not receive that text.
         print(
             "Live run stopped: check secret presence, signing mode, room access and private state.",
             file=sys.stderr,

@@ -17,10 +17,26 @@ The manually dispatched `Live OpenAI and Grok debate` workflow maps:
 | `GROK_WEBHOOK_TOKEN` | `GROK_WEBHOOK_TOKEN` |
 
 The workflow must exist on the default branch before GitHub will offer dispatch.
-Review and merge the necessary base/integration changes before enabling it. This
-draft does not merge or deploy itself. There is no push/PR/scheduled paid trigger.
+The job also skips any ref other than that default branch. Review and merge the
+necessary base/integration changes before enabling it. This draft does not merge
+or deploy itself. There is no push, pull-request, or scheduled paid trigger.
 Each dispatch requires `allow_paid=true` and an explicit budget (default $0.10,
-hard ceiling $1). The OpenAI model is `gpt-6-luna`, Standard tier, reasoning off,
+hard ceiling $1). A collaborator who can push another branch can still dispatch
+a different workflow file from that branch; stopping that requires a repository
+setting such as an environment with required reviewers.
+
+This repository is public. The question is a workflow input, so it appears in
+the Actions run. Do not put secrets or private material in it. The runner prints
+status and the reserved and settled dollar totals only. It does not print the
+question, prompts, answers, or synthesis, and it does not upload them. Re-running
+the job starts a new debate and can spend the budget again.
+
+`No-inference connection check` is a separate manually dispatched workflow. It
+lists OpenAI models and reads the Sense Lab room. It does not generate text and
+it does not wake Grok. It runs only from the default branch. Pull requests and
+labels do not start it.
+
+The OpenAI model is `gpt-6-luna`, Standard tier, reasoning off,
 no tools, at most 2048 output tokens per call and at most three OpenAI calls.
 Other models are deliberately not configurable without reviewing pricing bounds.
 
@@ -31,6 +47,8 @@ checked December 5, 2026, including cache-write premium. Input is capped at 100 
 below the long-context premium threshold. This is a local conservative accounting
 bound, not an account billing limit; recheck prices if using this later. Ambiguous
 failures consume the full reservation. No automatic retries can repeat paid calls.
+If a completed response reports token usage that costs more than its reservation
+at these rates, the ledger stores the higher figure and a later call is refused.
 
 For local use, set the same runtime variables and `HIGHCOUNCIL_ALLOW_PAID=true`,
 `HIGHCOUNCIL_BUDGET_USD=0.10`, and `HIGHCOUNCIL_QUESTION` securely, then:

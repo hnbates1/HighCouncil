@@ -3,7 +3,11 @@ import base64
 import hashlib
 import hmac
 import json
+import sqlite3
 import time
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -67,13 +71,14 @@ class Services:
         self.calls = []
         self.answer_on_wake = True
         self.openai_status = "completed"
+        self.usage = None
 
     def http(self, method, url, headers, body=None):
         data = json.loads(body) if body else None
         self.calls.append((method, url, headers, data))
         if url == "https://api.openai.com/v1/responses":
             phase = data["text"]["format"]["name"]
-            return {
+            body = {
                 "status": self.openai_status,
                 "output": [
                     {"type": "reasoning"},
@@ -85,6 +90,9 @@ class Services:
                     },
                 ],
             }
+            if self.usage is not None:
+                body["usage"] = self.usage
+            return body
         if url == "https://grok.example/trigger":
             assert set(data) == {"source", "room_id", "new_message_ids", "count"}
             assert "prompt" not in json.dumps(data)
@@ -138,6 +146,10 @@ def test_complete_three_phase_debate_uses_room_and_retains_dissent(outbox):
     assert len(debate.rounds) == 3
     assert sum(len(r.turns) for r in debate.rounds) == 6
     assert debate.synthesis.unresolved_disagreements
+    assert {item.participant_id for item in debate.synthesis.minority_positions} == {
+        "openai",
+        "grok",
+    }
     assert len(debate.synthesis.claims_by_participant) == 2
     assert 0 < debate.spent_units < 0.1
     assert debate.reserved_units == 0
@@ -390,6 +402,155 @@ def test_plain_webhook_acknowledgment_is_not_parsed_as_an_answer(monkeypatch):
     assert net.notify("POST", "https://grok.example/trigger", {}, b"{}") == {}
     with pytest.raises(net.TransportError, match="invalid"):
         net.request("GET", "https://example.com", {})
+
+
+def test_reported_usage_above_reservation_stops_the_next_openai_call(outbox):
+    services = Services()
+    services.usage = {"input_tokens": 5_000_000, "output_tokens": 0}
+    store = DebateStore("sqlite:///:memory:")
+    debate = asyncio.run(
+        drive(
+            Coordinator(store, adapters(outbox, services)),
+            "budget",
+            DebateLimits(max_rounds=2, budget_units=0.05),
+            interval=0,
+            timeout=5,
+        )
+    )
+    assert debate.status is DebateStatus.aborted_budget
+    assert debate.spent_units > 0.05
+    assert len([call for call in services.calls if "api.openai.com" in call[1]]) == 1
+    store.engine.dispose()
+
+
+def test_low_or_malformed_usage_does_not_shrink_the_reservation(outbox):
+    services = Services()
+    services.usage = {"input_tokens": 1, "output_tokens": True}
+    adapter = adapters(outbox, services)["openai"]
+    task_id = asyncio.run(adapter.request_turn(turn())).request_id
+    reserved = outbox.get(task_id)["cost"]
+    result = asyncio.run(adapter.poll(task_id))
+    assert result.status == "complete"
+    assert result.cost_units == reserved
+
+
+def test_outbox_insert_race_returns_the_original_task(outbox, monkeypatch):
+    request = turn()
+    task_id = outbox.enqueue(request, 0.01, 30)
+    real_get = outbox.get
+    seen = {"n": 0}
+
+    def hide_first(candidate):
+        seen["n"] += 1
+        if seen["n"] == 1:
+            return None
+        return real_get(candidate)
+
+    monkeypatch.setattr(outbox, "get", hide_first)
+    assert outbox.enqueue(request, 0.01, 30) == task_id
+    monkeypatch.setattr(outbox, "get", real_get)
+    with pytest.raises(ValueError, match="configuration changed"):
+        outbox.enqueue(request.model_copy(update={"prompt": "different"}), 0.01, 30)
+
+
+def test_grok_refuses_a_planted_reply_when_the_send_was_not_claimed(outbox, monkeypatch):
+    services, adapter, task_id, task = pending_grok(outbox)
+    services.reply(task)
+    with outbox.db:
+        outbox.db.execute("UPDATE tasks SET stage='ready', result=NULL WHERE id=?", (task_id,))
+    monkeypatch.setattr(outbox, "claim", lambda _task_id: False)
+    posts = [
+        call
+        for call in services.calls
+        if call[0] == "POST" and str(call[1]).endswith("/discussions")
+    ]
+    result = asyncio.run(adapter.poll(task_id))
+    assert result.status == "failed"
+    assert "uncertain" in result.error
+    assert [
+        call
+        for call in services.calls
+        if call[0] == "POST" and str(call[1]).endswith("/discussions")
+    ] == posts
+
+
+def test_grok_sending_state_does_not_collect_or_resend(outbox):
+    services, adapter, task_id, _task = pending_grok(outbox)
+    services.reply(json.loads(services.messages[0]["content"]))
+    with outbox.db:
+        outbox.db.execute("UPDATE tasks SET stage='sending', result=NULL WHERE id=?", (task_id,))
+    before = len(services.calls)
+    result = asyncio.run(adapter.poll(task_id))
+    assert result.status == "failed"
+    assert "uncertain" in result.error
+    assert len(services.calls) == before
+
+
+def test_grok_collection_looks_back_across_clock_skew(outbox):
+    services, adapter, task_id, _task = pending_grok(outbox)
+    created = outbox.get(task_id)["created"]
+    asyncio.run(adapter.poll(task_id))
+    gets = [
+        url
+        for method, url, _headers, _body in services.calls
+        if method == "GET" and "/discussions?" in url
+    ]
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(gets[-1]).query)
+    since = datetime.fromisoformat(query["since"][0]).timestamp()
+    assert created - since == pytest.approx(900, abs=0.01)
+
+
+def test_runner_lock_is_exclusive(tmp_path):
+    from highcouncil.live import acquire_runner_lock
+
+    first = acquire_runner_lock(str(tmp_path / "runner-lock.db"))
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            acquire_runner_lock(str(tmp_path / "runner-lock.db"))
+    finally:
+        first.close()
+
+
+def test_live_main_does_not_log_unexpected_error_text(monkeypatch, capsys, tmp_path):
+    from highcouncil.live import main
+
+    secret = "whsec_" + base64.b64encode(b"synthetic-signing-secret-only").decode()
+    monkeypatch.setenv("HIGHCOUNCIL_ALLOW_PAID", "true")
+    monkeypatch.setenv("HIGHCOUNCIL_BUDGET_USD", "0.10")
+    monkeypatch.setenv("HIGHCOUNCIL_QUESTION", "super-secret-question")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("SENSELAB_API_KEY", "test-only")
+    monkeypatch.setenv("GROK_WEBHOOK_URL", "https://grok.example/trigger")
+    monkeypatch.setenv("GROK_WEBHOOK_TOKEN", secret)
+
+    def explode(self):
+        raise RuntimeError("super-secret-question blew up in the provider payload")
+
+    monkeypatch.setattr("highcouncil.live.Room.join", explode)
+    code = main(["--state-dir", str(tmp_path / "state")])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "super-secret-question" not in captured.out
+    assert "super-secret-question" not in captured.err
+    assert "Live run stopped" in captured.err
+
+
+def test_secret_workflows_are_manual_dispatch_only():
+    root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    for name in ("live-debate.yml", "connection-check.yml"):
+        text = (root / name).read_text(encoding="utf-8")
+        header = text.split("\njobs:", 1)[0]
+        assert "workflow_dispatch:" in header
+        assert "pull_request" not in header
+        assert "schedule:" not in header
+        assert "pull_request_target" not in text
+        assert "contents: read" in text
+        assert "head.sha" not in text
+        assert "persist-credentials: false" in text
+        assert "github.event.repository.default_branch" in text
+    live = (root / "live-debate.yml").read_text(encoding="utf-8")
+    assert "inputs.allow_paid" in live
+    assert "upload-artifact" not in live
 
 
 def test_redirect_and_oversize_response_fail_without_exposing_content(monkeypatch):

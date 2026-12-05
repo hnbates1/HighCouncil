@@ -1,6 +1,7 @@
 """Opt-in Responses API adapter; cost units here are conservative US dollars."""
 
 import asyncio
+import math
 import time
 
 from highcouncil import net
@@ -13,6 +14,27 @@ MAX_OUTPUT = 2048
 # Recheck https://developers.openai.com/api/docs/models/gpt-6-luna before changing.
 INPUT_USD_PER_MILLION = 0.25
 OUTPUT_USD_PER_MILLION = 1.0
+
+
+def charged_usd(usage, reserved: float) -> float:
+    """Keep the reservation unless reported tokens cost more at these rates.
+
+    A lower report is not a refund: the reservation was the worst case we
+    approved. A higher report updates the ledger so the next call can be refused.
+    """
+
+    if not isinstance(usage, dict):
+        return reserved
+    input_tokens = usage.get("input_tokens")
+    output_tokens = usage.get("output_tokens")
+    if type(input_tokens) is not int or type(output_tokens) is not int:
+        return reserved
+    if input_tokens < 0 or output_tokens < 0:
+        return reserved
+    reported = (input_tokens * INPUT_USD_PER_MILLION + output_tokens * OUTPUT_USD_PER_MILLION) / 1e6
+    if not math.isfinite(reported):
+        return reserved
+    return max(reserved, reported)
 
 
 def strict_schema(node):
@@ -112,7 +134,7 @@ class OpenAIAdapter:
             complete = TurnResult(
                 status="complete",
                 raw_text=parsed.model_dump_json(),
-                cost_units=cost,
+                cost_units=charged_usd(result.get("usage"), cost),
                 request_id=request_id,
             )
             return self.outbox.finish(request_id, complete)
