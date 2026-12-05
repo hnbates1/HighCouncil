@@ -1,0 +1,58 @@
+name: Live OpenAI and Grok debate
+
+on:
+  workflow_dispatch:
+    inputs:
+      question:
+        description: Question (will be sent to OpenAI and the private Sense Lab room)
+        type: string
+        required: true
+      allow_paid:
+        description: Authorize this one OpenAI API run within the selected budget
+        type: boolean
+        default: false
+        required: true
+      budget_usd:
+        description: Conservative OpenAI budget in USD (maximum 1.00)
+        type: string
+        default: "0.10"
+        required: true
+      webhook_auth:
+        description: Standard signing, or explicitly verified legacy Bearer trigger
+        type: choice
+        options: [standard, bearer]
+        default: standard
+
+permissions:
+  contents: read
+
+concurrency:
+  group: highcouncil-live
+  cancel-in-progress: false
+
+jobs:
+  debate:
+    if: inputs.allow_paid
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Run bounded debate
+        env:
+          OPENAI_API_KEY: ${{ secrets.HIGHCOUNCIL_API }}
+          SENSELAB_API_KEY: ${{ secrets.SENSELAB_API_KEY }}
+          GROK_WEBHOOK_URL: ${{ secrets.GROK_WEBHOOK_URL }}
+          GROK_WEBHOOK_TOKEN: ${{ secrets.GROK_WEBHOOK_TOKEN }}
+          GROK_WEBHOOK_AUTH: ${{ inputs.webhook_auth }}
+          GROK_SENSELAB_AGENT_ID: ${{ vars.GROK_SENSELAB_AGENT_ID || 'grok-highcouncil-architect' }}
+          HIGHCOUNCIL_ALLOW_PAID: ${{ inputs.allow_paid }}
+          HIGHCOUNCIL_BUDGET_USD: ${{ inputs.budget_usd }}
+          HIGHCOUNCIL_QUESTION: ${{ inputs.question }}
+        run: python -m highcouncil.live
+      # No transcript artifact: public repositories expose workflow artifacts.
+      # Runner-local state is ephemeral. A rerun is a NEW debate / budget authorization.
