@@ -13,6 +13,7 @@ from highcouncil import net
 from highcouncil.adapters.free import (
     GEMINI_BASE,
     GEMINI_MODELS,
+    GEMINI_REASONING_EFFORT,
     GROQ_BASE,
     GROQ_MODELS,
     OLLAMA_DEFAULT,
@@ -164,8 +165,9 @@ def outbox(tmp_path):
 def test_production_allowlist_refuses_unverified_and_priced_models():
     assert "gemini-4-hydrogen" not in GEMINI_MODELS
     assert "gemini-2.5-flash" not in GEMINI_MODELS
-    assert "gemini-2.5-flash-lite" not in GEMINI_MODELS
     assert "gemini-2.5-pro" not in GEMINI_MODELS
+    assert "gemini-2.5-flash-lite" in GEMINI_MODELS
+    assert set(GEMINI_REASONING_EFFORT) == GEMINI_MODELS
     assert GROQ_MODELS == frozenset()
     assert not PRODUCTION_ALLOWLIST.permits("groq", "openai/gpt-oss-20b")
     assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-4-hydrogen")
@@ -173,7 +175,8 @@ def test_production_allowlist_refuses_unverified_and_priced_models():
     assert PRODUCTION_ALLOWLIST.permits("openrouter", "openrouter/free")
     assert PRODUCTION_ALLOWLIST.permits("openrouter", "meta-llama/llama-3.2-3b-instruct:free")
     assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash")
-    assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash-lite")
+    assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-pro")
+    assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash-lite")
     assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-3.8-flash")
     assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-3.5-flash-lite")
     assert PRODUCTION_ALLOWLIST.permits("ollama", "qwen3.5:9b")
@@ -206,7 +209,7 @@ def test_each_provider_sends_the_documented_chat_request(outbox):
     assert seen["body"]["max_tokens"] == 2048
     assert seen["body"]["temperature"] == 0
     assert seen["body"]["response_format"] == {"type": "json_object"}
-    assert "reasoning_effort" not in seen["body"]
+    assert seen["body"]["reasoning_effort"] == "low"
     assert "models" not in seen["body"]
     assert "tools" not in seen["body"]
     assert seen["headers"]["Content-Type"] == "application/json"
@@ -257,6 +260,60 @@ def test_each_provider_sends_the_documented_chat_request(outbox):
     assert call["body"]["model"] == "openrouter/free"
     assert "models" not in call["body"]
     assert "reasoning_effort" not in call["body"]
+
+
+@pytest.mark.parametrize("model", ["gemini-2.5-flash", "gemini-2.5-pro"])
+def test_retired_gemini_ids_fail_before_any_call(outbox, model):
+    http = Scripted(lambda *_args: chat("x"))
+    with pytest.raises(ValueError, match="shut down on 2026-12-01") as raised:
+        FreeAdapter(outbox, "gemini", (gemini(model),), http=http)
+    message = str(raised.value)
+    assert model in message
+    assert "not on the free allowlist" in message
+    assert "documented replacement" in message
+    assert http.calls == []
+    with pytest.raises(ValueError, match="shut down on 2026-12-01"):
+        roster_from_env(
+            {
+                "GEMINI_API_KEY": GEMINI_KEY,
+                "GEMINI_MODEL": model,
+                "HIGHCOUNCIL_FREE_ROSTER": "actions",
+            }
+        )
+    with pytest.raises(ValueError, match="shut down on 2026-12-01"):
+        roster_from_env(
+            {
+                "GEMINI_API_KEY": GEMINI_KEY,
+                "GEMINI_FALLBACK_MODEL": model,
+                "HIGHCOUNCIL_FREE_ROSTER": "actions",
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("model", "effort"),
+    [
+        ("gemini-3.8-flash", "low"),
+        ("gemini-3.6-flash", "minimal"),
+        ("gemini-3.5-flash-lite", "minimal"),
+        ("gemini-3.1-flash-lite", "minimal"),
+        ("gemini-2.5-flash-lite", "none"),
+    ],
+)
+def test_gemini_request_uses_lowest_documented_reasoning_effort(outbox, model, effort):
+    seen = {}
+
+    def handler(_url, _headers, body):
+        seen["body"] = body
+        return chat("gemini")
+
+    http = Scripted(handler)
+    _client, result = settle(outbox, (gemini(model),), http)
+    assert result.status == "complete"
+    assert seen["body"]["model"] == model
+    assert seen["body"]["reasoning_effort"] == effort
+    assert "tools" not in seen["body"]
+    assert len(http.calls) == 1
 
 
 def test_allowlist_refusal_makes_no_http_call(outbox):
@@ -612,6 +669,29 @@ def test_runner_actions_roster_prints_attribution_without_the_key(tmp_path, caps
     assert again == 0
     assert len(http.calls) == before
     assert capsys.readouterr().out.count("status=completed") == 1
+
+
+def test_runner_refuses_retired_gemini_ids_without_calling(tmp_path, capsys):
+    http = Scripted(lambda *_args: chat("gemini"))
+    code = run(
+        ["--state-dir", str(tmp_path / "state")],
+        {
+            "GEMINI_API_KEY": GEMINI_KEY,
+            "GEMINI_MODEL": "gemini-2.5-flash",
+            "GEMINI_FALLBACK_MODEL": "gemini-2.5-pro",
+            "HIGHCOUNCIL_QUESTION": "Retired model ids",
+            "HIGHCOUNCIL_FREE_ROSTER": "actions",
+        },
+        http=http,
+        sleep=lambda _seconds: None,
+        clock=lambda: 0.0,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "check provider configuration" in captured.err
+    assert GEMINI_KEY not in captured.err
+    assert "Retired model" not in captured.err
+    assert http.calls == []
 
 
 def test_runner_refuses_an_unlisted_model_without_calling(tmp_path, capsys):

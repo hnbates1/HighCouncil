@@ -36,16 +36,37 @@ OPENROUTER_REFERER = "https://github.com/hnbates1/HighCouncil"
 OPENROUTER_TITLE = "HighCouncil"
 
 # Standard-tier input and output are "Free of charge" on the Gemini pricing page
-# checked 2026-12-05. Models that page does not list as free are refused.
+# checked 2026-12-06. Models that page does not list as free are refused.
+# gemini-2.5-flash and gemini-2.5-pro still have a free standard row, but the
+# deprecations page shuts those ids down on 2026-12-01 by routing them to
+# gemini-3.5-flash-lite and gemini-3.8-flash. Calling the old id would record
+# the wrong model, so they are refused. gemini-2.5-flash-lite has no shutdown
+# date and stays; the models page limits it to projects that have used 2.5.
 GEMINI_MODELS = frozenset(
     {
+        "gemini-2.5-flash-lite",
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
         "gemini-3.8-flash",
     }
 )
-# No Groq chat model id was documented at $0 on that date. Keep this empty.
+# Lowest reasoning_effort the thinking page lists for that id (checked
+# 2026-12-06). Gemini 3 cannot use "none". gemini-3.8-flash does not support
+# "minimal" and defaults to medium, which counts against max_tokens.
+GEMINI_REASONING_EFFORT = {
+    "gemini-2.5-flash-lite": "none",
+    "gemini-3.1-flash-lite": "minimal",
+    "gemini-3.5-flash-lite": "minimal",
+    "gemini-3.6-flash": "minimal",
+    "gemini-3.8-flash": "low",
+}
+# Documented shutdown route. Not called.
+RETIRED_GEMINI = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "gemini-2.5-pro": "gemini-3.8-flash",
+}
+# No Groq chat model id was documented at $0 on 2026-12-05. Keep this empty.
 GROQ_MODELS = frozenset()
 OLLAMA_MODELS = frozenset({"qwen3.5:9b"})
 
@@ -226,11 +247,21 @@ def _model_for(name: str, env, *, which: str = "primary") -> str:
     raise ValueError("unknown free provider")
 
 
+def _unlisted(name: str, model: str) -> ValueError:
+    replacement = RETIRED_GEMINI.get(model) if name == "gemini" else None
+    if replacement is not None:
+        return ValueError(
+            f"{name}/{model} shut down on 2026-12-01 "
+            f"(documented replacement {replacement}) and is not on the free allowlist"
+        )
+    return ValueError(f"{name}/{model} is not on the free allowlist")
+
+
 def _provider(name: str, model: str, env, allowlist: Allowlist) -> ProviderConfig | None:
     if not model:
         return None
     if not allowlist.permits(name, model):
-        raise ValueError(f"{name}/{model} is not on the free allowlist")
+        raise _unlisted(name, model)
     if name == "ollama":
         base = normalize_ollama_base(env.get("OLLAMA_BASE_URL", OLLAMA_DEFAULT))
         return ProviderConfig(name, model, base, None)
@@ -338,10 +369,15 @@ def _payload(provider: ProviderConfig, request: TurnRequest) -> dict:
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }
-    # Gemini 2.5 documents reasoning_effort "none". Gemini 3 and 4 cannot disable
-    # thinking. Ollama documents "none" as thinking off for boolean thinking models.
-    if provider.name == "ollama" or provider.model.startswith("gemini-2.5"):
+    # Thinking tokens count toward max_tokens. Ollama and gemini-2.5-flash-lite
+    # accept "none". Other allowlisted Gemini ids send the lowest level the
+    # thinking page supports for that id. An unknown Gemini id sends nothing.
+    if provider.name == "ollama":
         body["reasoning_effort"] = "none"
+    elif provider.name == "gemini":
+        effort = GEMINI_REASONING_EFFORT.get(provider.model)
+        if effort is not None:
+            body["reasoning_effort"] = effort
     return body
 
 
@@ -595,7 +631,7 @@ class FreeAdapter:
         if provider.name not in PROVIDER_ORDER or not self.allowlist.permits(
             provider.name, provider.model
         ):
-            raise ValueError(f"{provider.name}/{provider.model} is not on the free allowlist")
+            raise _unlisted(provider.name, provider.model)
 
     def _check_participant(self, request: TurnRequest) -> None:
         if request.participant_id != self.participant_id:
