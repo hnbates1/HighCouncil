@@ -39,9 +39,6 @@ OPENROUTER_TITLE = "HighCouncil"
 # checked 2026-12-05. Models that page does not list as free are refused.
 GEMINI_MODELS = frozenset(
     {
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-pro",
         "gemini-3.1-flash-lite",
         "gemini-3.5-flash-lite",
         "gemini-3.6-flash",
@@ -218,8 +215,8 @@ def _order(env) -> tuple[str, ...]:
 def _model_for(name: str, env, *, which: str = "primary") -> str:
     if name == "gemini":
         if which == "fallback":
-            return env.get("GEMINI_FALLBACK_MODEL", "gemini-2.5-flash-lite").strip()
-        return env.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+            return env.get("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite").strip()
+        return env.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
     if name == "ollama":
         return env.get("OLLAMA_MODEL", "qwen3.5:9b").strip()
     if name == "groq":

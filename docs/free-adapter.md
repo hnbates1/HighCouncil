@@ -2,7 +2,7 @@
 
 `FreeAdapter` in `highcouncil/adapters/free.py` is one `ParticipantAdapter`. Gemini, Ollama, Groq, and OpenRouter are provider configuration, not separate classes. The runner is `python -m highcouncil.free`. It reuses the outbox task id, the budget guard, and the redaction rules from the live transport. A call is queued locally first. The HTTP request starts only after the coordinator has stored the pending turn.
 
-Checked 2026-12-05. This tree does not contain provider keys, and these notes are from the public docs below, not from a live call.
+Checked 2026-12-06. This tree does not contain provider keys, and these notes are from the public docs below, not from a live call.
 
 ## Endpoints
 
@@ -33,9 +33,8 @@ No `tools`, no `stream`, and no OpenRouter `models` array. OpenRouter documents 
 
 Gemini ids whose **standard** tier the pricing page lists as "Free of charge" for both input and output:
 
-- `gemini-2.5-flash` (default, `GEMINI_MODEL`)
-- `gemini-2.5-flash-lite` (default second Actions model, `GEMINI_FALLBACK_MODEL`)
-- `gemini-2.5-pro`
+- `gemini-3.8-flash` (default, `GEMINI_MODEL`)
+- `gemini-3.5-flash-lite` (default second Actions model, `GEMINI_FALLBACK_MODEL`)
 - `gemini-3.1-flash-lite`
 - `gemini-3.5-flash-lite`
 - `gemini-3.6-flash`
@@ -68,7 +67,7 @@ Ollama on loopback may still answer, and the transcript records that cloud provi
 
 `HIGHCOUNCIL_FREE_ORDER` defaults to `gemini,ollama,groq,openrouter`. Each seat's own model is first. The rest of that list, skipping providers with no key and skipping duplicates, is the fallback chain. The chain is at most four providers. A provider is not tried twice for the same turn.
 
-A fallback switch is stored on the turn as `attribution`, for example `provider=ollama model=qwen3.5:9b fallback_from=gemini/gemini-2.5-flash`. A cloud provider skipped because the prompt is private is marked `fallback_from=gemini/gemini-2.5-flash(private)`. The participant id and label stay the same. Synthesis copies those lines into `uncertainty` and states that the model is not a new participant. The runner prints the attribution line and does not print the prompt or the answer.
+A fallback switch is stored on the turn as `attribution`, for example `provider=ollama model=qwen3.5:9b fallback_from=gemini/gemini-3.8-flash`. A cloud provider skipped because the prompt is private is marked `fallback_from=gemini/gemini-3.8-flash(private)`. The participant id and label stay the same. Synthesis copies those lines into `uncertainty` and states that the model is not a new participant. The runner prints the attribution line and does not print the prompt or the answer.
 
 ## Limits
 
@@ -78,7 +77,7 @@ A fallback switch is stored on the turn as `attribution`, for example `provider=
 - Timeouts, connection failures, and other HTTP statuses are not retried on the same provider. The outbox has already claimed the send; an interruption fails the task as uncertain rather than sending it again.
 - Per-call timeout is 60 seconds. Output cap is 2048 tokens. Prompts over 100 KB are refused.
 - The runner resumes at most 8 times and caps the debate at 12 turns. That covers three phases for two seats. It does not poll forever.
-- Gemini 3 and 4 models cannot disable thinking. Thinking tokens count toward `max_tokens`, so a model such as `gemini-3.8-flash` can return empty content and fall through. The default is `gemini-2.5-flash`, where thinking can be turned off.
+- Gemini 3 and 4 models cannot disable thinking. Thinking tokens count toward `max_tokens`, so a model such as `gemini-3.8-flash` can return empty content and fall through. The defaults use `gemini-3.8-flash` and `gemini-3.5-flash-lite`; thinking cannot be disabled for these models. Google's Gemini API team says Gemini 2.5 Flash and Pro stopped being available on December 1, 2026, and recommends migrating to these newer model IDs. The allowlist rejects the retired 2.5 IDs instead of repeatedly calling a model that returns HTTP 404.
 
 ## Rosters
 
@@ -105,6 +104,7 @@ Ollama is not started in Actions. Run it locally with the `local` roster.
 
 - https://ai.google.dev/gemini-api/docs/openai
 - https://ai.google.dev/gemini-api/docs/pricing
+- https://discuss.ai.google.dev/t/does-existing-gemini-2-5-flash-access-survive-a-billing-account-change/201155
 - https://ai.google.dev/gemini-api/terms
 - https://docs.ollama.com/api/openai-compatibility
 - https://docs.ollama.com/api/introduction

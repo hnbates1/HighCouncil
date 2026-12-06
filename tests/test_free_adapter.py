@@ -104,7 +104,7 @@ def request(
     )
 
 
-def gemini(model="gemini-2.5-flash", key=GEMINI_KEY):
+def gemini(model="gemini-3.8-flash", key=GEMINI_KEY):
     return ProviderConfig("gemini", model, GEMINI_BASE, key)
 
 
@@ -163,14 +163,26 @@ def outbox(tmp_path):
 
 def test_production_allowlist_refuses_unverified_and_priced_models():
     assert "gemini-4-hydrogen" not in GEMINI_MODELS
+    assert "gemini-2.5-flash" not in GEMINI_MODELS
+    assert "gemini-2.5-flash-lite" not in GEMINI_MODELS
+    assert "gemini-2.5-pro" not in GEMINI_MODELS
     assert GROQ_MODELS == frozenset()
     assert not PRODUCTION_ALLOWLIST.permits("groq", "openai/gpt-oss-20b")
     assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-4-hydrogen")
     assert not PRODUCTION_ALLOWLIST.permits("openrouter", "openai/gpt-4o-mini")
     assert PRODUCTION_ALLOWLIST.permits("openrouter", "openrouter/free")
     assert PRODUCTION_ALLOWLIST.permits("openrouter", "meta-llama/llama-3.2-3b-instruct:free")
-    assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash")
+    assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash")
+    assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-2.5-flash-lite")
+    assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-3.8-flash")
+    assert PRODUCTION_ALLOWLIST.permits("gemini", "gemini-3.5-flash-lite")
     assert PRODUCTION_ALLOWLIST.permits("ollama", "qwen3.5:9b")
+
+
+def test_actions_roster_uses_current_free_gemini_models():
+    roster = roster_from_env({"GEMINI_API_KEY": GEMINI_KEY, "HIGHCOUNCIL_FREE_ROSTER": "actions"})
+    assert roster[0].providers[0].model == "gemini-3.8-flash"
+    assert roster[1].providers[0].model == "gemini-3.5-flash-lite"
 
 
 def test_each_provider_sends_the_documented_chat_request(outbox):
@@ -190,11 +202,11 @@ def test_each_provider_sends_the_documented_chat_request(outbox):
     assert seen["url"] == GEMINI_URL
     assert seen["headers"]["Authorization"] == f"Bearer {GEMINI_KEY}"
     assert GEMINI_KEY not in seen["url"]
-    assert seen["body"]["model"] == "gemini-2.5-flash"
+    assert seen["body"]["model"] == "gemini-3.8-flash"
     assert seen["body"]["max_tokens"] == 2048
     assert seen["body"]["temperature"] == 0
     assert seen["body"]["response_format"] == {"type": "json_object"}
-    assert seen["body"]["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in seen["body"]
     assert "models" not in seen["body"]
     assert "tools" not in seen["body"]
     assert seen["headers"]["Content-Type"] == "application/json"
@@ -312,7 +324,7 @@ def test_retry_after_is_honored_and_capped(outbox):
     assert sleeps == []
     assert [call["url"] for call in http.calls] == [GEMINI_URL, OLLAMA_URL]
     assert result.attribution == (
-        "provider=ollama model=qwen3.5:9b fallback_from=gemini/gemini-2.5-flash"
+        "provider=ollama model=qwen3.5:9b fallback_from=gemini/gemini-3.8-flash"
     )
     assert "gemini" in gate.blocked
 
@@ -363,7 +375,7 @@ def test_server_error_falls_back_once(outbox):
     assert len([call for call in http.calls if call["url"] == GEMINI_URL]) == 1
     raw = outbox.db.execute("SELECT result FROM tasks").fetchone()[0]
     assert GEMINI_KEY not in raw
-    assert "fallback_from=gemini/gemini-2.5-flash" in result.attribution
+    assert "fallback_from=gemini/gemini-3.8-flash" in result.attribution
 
 
 def test_redaction_keeps_keys_out_of_errors_and_repr(outbox, tmp_path):
@@ -403,7 +415,7 @@ def test_private_content_is_not_sent_to_cloud_providers(outbox):
     _client, result = settle(outbox, (gemini(), ollama()), http, turn=request(prompt=prompt))
     assert result.status == "complete"
     assert [call["url"] for call in http.calls] == [OLLAMA_URL]
-    assert "fallback_from=gemini/gemini-2.5-flash(private)" in result.attribution
+    assert "fallback_from=gemini/gemini-3.8-flash(private)" in result.attribution
 
     cloud = FreeAdapter(outbox, "gemini", (gemini(),), http=http, private=True, gate=noop_gate())
     with pytest.raises(ValueError, match="private content"):
