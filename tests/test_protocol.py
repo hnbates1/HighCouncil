@@ -222,9 +222,7 @@ def test_pending_peer_is_polled_and_failed_peer_is_not_retried(tmp_path: Path) -
     }
     store = DebateStore(f"sqlite:///{tmp_path / 'debate.db'}")
     coordinator = Coordinator(store, adapters)
-    debate = asyncio.run(
-        coordinator.start(question, _roster("alpha", "beta"), DebateLimits())
-    )
+    debate = asyncio.run(coordinator.start(question, _roster("alpha", "beta"), DebateLimits()))
     assert debate.status is DebateStatus.awaiting_participant
     _assert_not_retried(adapters["alpha"], [Phase.independent.value])
     assert [call[0] for call in adapters["beta"].calls] == ["request"]
