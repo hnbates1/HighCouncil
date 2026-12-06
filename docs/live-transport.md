@@ -36,23 +36,32 @@ lists OpenAI models and reads the Sense Lab room. It does not generate text and
 it does not wake Grok. It runs only from the default branch. Pull requests and
 labels do not start it.
 
-Before each turn, the runner lists models available to the API key and intersects
-them with a reviewed allowlist. A low-cost OpenAI planning call chooses one
-available model and a reasoning effort (`none`, `low`, `medium`, or `high`). The
+When the runner starts, it lists models once and intersects them with a reviewed
+allowlist. Unknown ids are ignored. A low-cost OpenAI planning call then chooses
+one available model and a reasoning effort that model accepts (`none`, `low`,
+`medium`, or `high`; `none` is not offered when an offered model rejects it).
+GPT-6.1 Sol, GPT-6.2 Sol, and GPT-6.2 Astra reject `none` with HTTP 400. The
 chosen model answers with no tools and at most 2048 output tokens. Each turn stores
 the candidate list and allowance before any generation call, so a resumed task
 keeps its original choices. The model leader can choose only from options whose
 conservative maximum cost fits the remaining per-run budget.
 
 The default budget is $0.10 and the hard configured maximum is $1.00 per run.
-Accounting uses a 25% safety factor over the reviewed model rates, a conservative
-UTF-8 input estimate plus 4096 tokens of overhead, and the full output cap for
-both planning and answer calls. The run reserves against the highest-cost offered
-model. Usage reported by the API can raise the ledger charge, and the coordinator
-will stop before another call if the remaining budget is insufficient. This is an
+Accounting uses a 25% safety factor over reviewed ceilings, a conservative UTF-8
+input estimate plus 4096 tokens of overhead, and the full output cap for both
+planning and answer calls. Checked against OpenAI's pricing page on December 6,
+2026, those ceilings cover Standard short-context rates, the default 30-minute
+cache-write price, and a 10% regional premium. They do not cover Fast/Priority or
+12-hour cache writes. Both calls pin `service_tier` to `default` and
+`prompt_cache_options.ttl` to `30m` so a project tier or a longer cache lifetime
+cannot select those prices. The run reserves the highest-cost offered model
+before the leader chooses. Settlement then charges the chosen call's own worst
+case, or reported usage when that is higher, and releases the unused reservation.
+Reported usage above the reservation is stored and a later call is refused. A
+failure charges only calls that may already have been sent. This is an
 application-side spending bound based on reviewed prices and token limits, not an
-account billing limit; keep the model price table current. Ambiguous failures
-consume the full reservation and no automatic retry repeats paid calls.
+account billing limit; keep the model price table current. No automatic retry
+repeats paid calls.
 
 Grok still runs as the fixed `grok-highcouncil-architect` Sense Lab agent. The
 current webhook/Sense Lab integration does not expose a way to set that agent's
@@ -153,6 +162,9 @@ that either real credential, hosted API contract or automation works.
 - https://developers.openai.com/api/docs/guides/text
 - https://developers.openai.com/api/docs/guides/structured-outputs
 - https://developers.openai.com/api/docs/models/gpt-6-luna
+- https://developers.openai.com/api/docs/pricing
+- https://developers.openai.com/api/docs/guides/reasoning
+- https://developers.openai.com/api/docs/guides/prompt-caching
 - https://docs.grok.com/grok/automations/webhooks
 - https://docs.sense-lab.ai/amfs/guides/http-server
 - https://docs.sense-lab.ai/amfs/guides/python

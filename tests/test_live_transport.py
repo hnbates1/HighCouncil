@@ -16,7 +16,7 @@ from highcouncil.adapters.grok import GrokAdapter
 from highcouncil.adapters.openai import OpenAIAdapter, payload
 from highcouncil.coordinator import Coordinator
 from highcouncil.live import drive, settings
-from highcouncil.models import DebateLimits, DebateStatus, Phase, TurnRequest
+from highcouncil.models import DebateLimits, DebateStatus, Phase, TurnRequest, TurnStatus
 from highcouncil.outbox import Outbox
 from highcouncil.senselab import GROK_ID, ROOM_ID, RUNNER_ID, Room, Wake
 from highcouncil.store import DebateStore
@@ -72,12 +72,14 @@ class Services:
         self.answer_on_wake = True
         self.openai_status = "completed"
         self.usage = None
+        self.model_ids = ["gpt-6-luna", "gpt-6.2-astra"]
+        self.plan = {"model": "gpt-6-luna", "effort": "none"}
 
     def http(self, method, url, headers, body=None):
         data = json.loads(body) if body else None
         self.calls.append((method, url, headers, data))
         if url == "https://api.openai.com/v1/models":
-            return {"data": [{"id": "gpt-6-luna"}, {"id": "gpt-6.2-astra"}]}
+            return {"data": [{"id": model_id} for model_id in self.model_ids]}
         if url == "https://api.openai.com/v1/responses":
             if data["text"]["format"]["name"] == "model_plan":
                 return {
@@ -88,7 +90,7 @@ class Services:
                             "content": [
                                 {
                                     "type": "output_text",
-                                    "text": json.dumps({"model": "gpt-6-luna", "effort": "none"}),
+                                    "text": json.dumps(self.plan),
                                 }
                             ],
                         }
@@ -134,6 +136,14 @@ class Services:
         self.messages.append(
             {"agent_id": agent, "addressed_to": RUNNER_ID, "content": json.dumps(envelope)}
         )
+
+
+def arm_openai(box, services, allowance=0.1, models=("gpt-6-luna",)):
+    """Prepare one affordable request without substituting a hidden budget."""
+
+    adapter = adapters(box, services)["openai"]
+    adapter.available_models = set(models)
+    return adapter, adapter.prepare_request(turn(), allowance)
 
 
 def adapters(box, services):
@@ -219,17 +229,17 @@ def test_openai_completion_survives_outbox_reopen(tmp_path):
     path = str(tmp_path / "persistent.db")
     services = Services()
     box = Outbox(path)
-    adapter = adapters(box, services)["openai"]
-    pending = asyncio.run(adapter.request_turn(turn()))
+    adapter, request = arm_openai(box, services)
+    pending = asyncio.run(adapter.request_turn(request))
     result = asyncio.run(adapter.poll(pending.request_id))
     box.close()
     box = Outbox(path)
     try:
-        second = adapters(box, services)["openai"]
+        second, again = arm_openai(box, services)
         assert asyncio.run(second.poll(pending.request_id)) == result
-        assert len(services.calls) == 2
+        assert len([call for call in services.calls if call[1].endswith("/responses")]) == 2
         # Coordinator lost its pending write and generated another turn id.
-        same = asyncio.run(second.request_turn(turn().model_copy(update={"turn_id": "new"})))
+        same = asyncio.run(second.request_turn(again.model_copy(update={"turn_id": "new"})))
         assert same.request_id == pending.request_id
     finally:
         box.close()
@@ -237,8 +247,8 @@ def test_openai_completion_survives_outbox_reopen(tmp_path):
 
 def test_uncertain_openai_send_never_retries(outbox):
     services = Services()
-    adapter = adapters(outbox, services)["openai"]
-    task = asyncio.run(adapter.request_turn(turn())).request_id
+    adapter, request = arm_openai(outbox, services)
+    task = asyncio.run(adapter.request_turn(request)).request_id
     assert outbox.claim(task)
     result = asyncio.run(adapter.poll(task))
     assert result.status == "failed"
@@ -251,8 +261,8 @@ def test_uncertain_openai_send_never_retries(outbox):
 def test_incomplete_openai_fails_without_retry(outbox, status):
     services = Services()
     services.openai_status = status
-    adapter = adapters(outbox, services)["openai"]
-    task = asyncio.run(adapter.request_turn(turn())).request_id
+    adapter, request = arm_openai(outbox, services)
+    task = asyncio.run(adapter.request_turn(request)).request_id
     result = asyncio.run(adapter.poll(task))
     assert result.status == "failed"
     assert asyncio.run(adapter.poll(task)) == result
@@ -262,6 +272,9 @@ def test_incomplete_openai_fails_without_retry(outbox, status):
 def test_strict_openai_schema_and_no_native_memory_or_tools():
     data = payload(turn())
     assert data["store"] is False and data["tools"] == []
+    assert data["service_tier"] == "default"
+    assert data["prompt_cache_options"] == {"ttl": "30m"}
+    assert data["reasoning"] == {"effort": "none"}
     assert "previous_response_id" not in data
     schema = data["text"]["format"]["schema"]
     assert "assumptions" in schema["required"]
@@ -312,6 +325,139 @@ def test_leader_rejects_unavailable_or_over_budget_choice(outbox):
     adapter.http = invalid_plan
     result = asyncio.run(adapter.poll(task))
     assert result.status == "failed"
+
+
+def test_zero_allowance_does_not_invent_a_budget_or_call_the_api(outbox):
+    services = Services()
+    adapter = adapters(outbox, services)["openai"]
+    adapter.available_models = {"gpt-6-luna"}
+    with pytest.raises(ValueError, match="allowance"):
+        asyncio.run(adapter.request_turn(turn()))
+    prepared = adapter.prepare_request(turn(), 0)
+    assert prepared.model_options == []
+    with pytest.raises(ValueError, match="allowance"):
+        asyncio.run(adapter.request_turn(prepared))
+    too_small = adapter.prepare_request(turn(), 0.000001)
+    assert too_small.model_options == []
+    with pytest.raises(ValueError, match="affordable"):
+        asyncio.run(adapter.request_turn(too_small))
+    assert services.calls == []
+
+
+def test_unknown_model_ids_cannot_enter_the_allowlist(outbox):
+    services = Services()
+    services.model_ids = ["gpt-6-luna", "gpt-6-astra", "not-a-reviewed-model"]
+    adapter = adapters(outbox, services)["openai"]
+    found = adapter.discover_models()
+    assert found == {"gpt-6-luna"}
+    request = adapter.prepare_request(turn(), 1)
+    assert request.model_options == ["gpt-6-luna"]
+
+
+def test_calls_pin_standard_tier_and_reject_unsupported_effort(outbox):
+    services = Services()
+    services.model_ids = ["gpt-6-luna", "gpt-6.2-sol"]
+    services.plan = {"model": "gpt-6.2-sol", "effort": "none"}
+    adapter = adapters(outbox, services)["openai"]
+    adapter.discover_models()
+    prepared = adapter.prepare_request(turn(), 0.1)
+    assert "gpt-6.2-sol" in prepared.model_options
+    task = asyncio.run(adapter.request_turn(prepared)).request_id
+    result = asyncio.run(adapter.poll(task))
+    assert result.status == "failed"
+    responses = [call for call in services.calls if call[1].endswith("/responses")]
+    assert len(responses) == 1
+    planner = responses[0][3]
+    assert planner["service_tier"] == "default"
+    assert planner["prompt_cache_options"] == {"ttl": "30m"}
+    assert planner["reasoning"]["effort"] == "none"
+    assert "none" not in planner["text"]["format"]["schema"]["properties"]["effort"]["enum"]
+    assert planner["model"] == "gpt-6-luna"
+
+
+def test_planner_effort_follows_the_selector_when_luna_is_absent(outbox):
+    services = Services()
+    services.model_ids = ["gpt-6.2-sol"]
+    services.plan = {"model": "gpt-6.2-sol", "effort": "low"}
+    adapter = adapters(outbox, services)["openai"]
+    adapter.discover_models()
+    prepared = adapter.prepare_request(turn(), 1)
+    task = asyncio.run(adapter.request_turn(prepared)).request_id
+    result = asyncio.run(adapter.poll(task))
+    assert result.status == "complete"
+    bodies = [call[3] for call in services.calls if call[1].endswith("/responses")]
+    assert [body["model"] for body in bodies] == ["gpt-6.2-sol", "gpt-6.2-sol"]
+    assert [body["reasoning"]["effort"] for body in bodies] == ["low", "low"]
+    assert all(body["service_tier"] == "default" for body in bodies)
+
+
+def test_rate_table_and_effort_table_name_the_same_models():
+    from highcouncil.adapters.openai import MODEL_EFFORTS, MODEL_RATES
+
+    assert set(MODEL_EFFORTS) == set(MODEL_RATES)
+
+
+def test_planner_usage_above_the_allowance_blocks_inference(outbox):
+    services = Services()
+
+    def http(method, url, headers, body=None):
+        data = json.loads(body) if body else None
+        services.calls.append((method, url, headers, data))
+        return {
+            "status": "completed",
+            "usage": {"input_tokens": 5_000_000, "output_tokens": 0},
+            "output": [
+                {
+                    "type": "message",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": json.dumps({"model": "gpt-6-luna", "effort": "none"}),
+                        }
+                    ],
+                }
+            ],
+        }
+
+    adapter = adapters(outbox, services)["openai"]
+    adapter.http = http
+    adapter.available_models = {"gpt-6-luna"}
+    prepared = adapter.prepare_request(turn(), 0.1)
+    task = asyncio.run(adapter.request_turn(prepared)).request_id
+    result = asyncio.run(adapter.poll(task))
+    assert result.status == "failed"
+    assert len(services.calls) == 1
+    assert result.cost_units > 0.1
+
+
+def test_cheap_selection_releases_the_unused_model_reservation(outbox):
+    services = Services()
+    services.model_ids = ["gpt-6-luna", "gpt-6.1-terra"]
+    store = DebateStore("sqlite:///:memory:")
+    attached = adapters(outbox, services)
+    attached["openai"].discover_models()
+    debate = asyncio.run(
+        drive(
+            Coordinator(store, attached),
+            "budget",
+            DebateLimits(max_rounds=2, budget_units=0.05),
+            interval=0,
+            timeout=5,
+        )
+    )
+    openai_turns = [
+        turn_row
+        for rnd in debate.rounds
+        for turn_row in rnd.turns
+        if turn_row.participant_id == "openai"
+    ]
+    assert debate.status is DebateStatus.completed
+    assert [item.status for item in openai_turns] == [TurnStatus.complete, TurnStatus.complete]
+    assert debate.spent_units < 0.02
+    assert {item.attribution for item in openai_turns} == {
+        "gpt-6-luna (none; selected by gpt-6-luna)"
+    }
+    store.engine.dispose()
 
 
 def pending_grok(box):
@@ -492,8 +638,8 @@ def test_reported_usage_above_reservation_stops_the_next_openai_call(outbox):
 def test_low_or_malformed_usage_does_not_shrink_the_reservation(outbox):
     services = Services()
     services.usage = {"input_tokens": 1, "output_tokens": True}
-    adapter = adapters(outbox, services)["openai"]
-    task_id = asyncio.run(adapter.request_turn(turn())).request_id
+    adapter, request = arm_openai(outbox, services)
+    task_id = asyncio.run(adapter.request_turn(request)).request_id
     reserved = outbox.get(task_id)["cost"]
     result = asyncio.run(adapter.poll(task_id))
     assert result.status == "complete"
