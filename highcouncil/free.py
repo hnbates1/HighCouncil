@@ -128,6 +128,26 @@ def run(argv=None, env=None, *, http=net.exchange, sleep=time.sleep, clock=time.
             f"reserved_units={debate.reserved_units:.6f}"
         )
         print(f"spend_units={debate.spent_units:.6f}")
+        if debate.status is not DebateStatus.completed:
+            # Emit only redacted, bounded operational errors. Never print prompts,
+            # question text, provider response bodies, or credentials in Actions logs.
+            if debate.error:
+                print(f"failure={net.redact(debate.error, secrets)[:500]}", file=sys.stderr)
+            for rnd in debate.rounds:
+                for turn in rnd.turns:
+                    if turn.error:
+                        print(
+                            f"turn_failure participant={turn.participant_id} "
+                            f"phase={turn.phase.value} error={net.redact(turn.error, secrets)[:300]}",
+                            file=sys.stderr,
+                        )
+                    elif turn.status.value == "pending":
+                        print(
+                            f"pending participant={turn.participant_id} "
+                            f"phase={turn.phase.value} task_id={turn.request_id or turn.id}",
+                            file=sys.stderr,
+                        )
+        print(f"provider_calls={call_budget.used}")
         for rnd in debate.rounds:
             for turn in rnd.turns:
                 if not turn.attribution:
