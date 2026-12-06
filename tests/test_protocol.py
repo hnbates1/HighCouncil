@@ -128,4 +128,3 @@ def test_debate_fails_when_every_participant_fails(tmp_path: Path) -> None:
     assert all(
         turn.status.value in {"failed", "skipped"} for rnd in debate.rounds for turn in rnd.turns
     )
-
