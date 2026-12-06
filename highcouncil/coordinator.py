@@ -510,4 +510,3 @@ class Coordinator:
 
 def _short(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"[:500]
-
