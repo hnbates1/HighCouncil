@@ -10,7 +10,10 @@ Protocol, in order, and never more than ``max_rounds`` (ceiling 3):
 A pending adapter result stops the run after the current phase has been
 issued as far as the budget allows. ``resume`` polls those turns and
 continues. The machine does not add rounds when a participant keeps
-changing position, and it does not retry a failed payload.
+changing position, and it does not retry a failed payload. A participant
+who has failed is skipped in later phases. If fewer than two participants
+can still speak, later phases make no adapter calls. Fewer than two
+complete independent answers ends the debate as failed.
 """
 
 from uuid import uuid4
@@ -86,18 +89,27 @@ class Coordinator:
         debate = self.store.load(debate_id)
         turns = [turn for rnd in debate.rounds for turn in rnd.turns]
         failures = any(turn.status is TurnStatus.failed for turn in turns)
-        first_failure = next(
-            (turn.error for turn in turns if turn.status is TurnStatus.failed and turn.error),
-            None,
-        )
-        if not any(turn.status is TurnStatus.complete for turn in turns):
+        authors = _independent_author_ids(debate)
+        if not authors:
+            first_failure = next(
+                (turn.error for turn in turns if turn.status is TurnStatus.failed and turn.error),
+                None,
+            )
             return await self._finish(
                 debate_id,
                 DebateStatus.failed,
                 first_failure or "no participant returned a complete response",
                 partial=True,
             )
-        return await self._finish(debate_id, DebateStatus.completed, None, partial=failures)
+        if len(authors) < 2 and failures:
+            return await self._finish(
+                debate_id,
+                DebateStatus.failed,
+                "fewer than two participants completed an independent answer",
+                partial=True,
+            )
+        partial = failures or len(authors) < len(debate.participants)
+        return await self._finish(debate_id, DebateStatus.completed, None, partial=partial)
 
     def _validate(self, participants: list[Participant]) -> None:
         if len(participants) < 2:
@@ -120,6 +132,10 @@ class Coordinator:
         }
         saw_pending = False
         blocked: str | None = None
+        failed_ids = _failed_participant_ids(debate)
+        remaining = [item.id for item in debate.participants if item.id not in failed_ids]
+        # A single remaining speaker is not a debate. Do not spend another call on them.
+        quorum_lost = bool(failed_ids) and len(remaining) < 2
         for participant in debate.participants:
             turn = existing.get(participant.id)
             if turn is not None and turn.status in {TurnStatus.complete, TurnStatus.skipped}:
@@ -146,6 +162,18 @@ class Coordinator:
                     status=TurnStatus.skipped,
                     prompt="skipped after an earlier participant error",
                     error="participant skipped after an earlier turn failed",
+                )
+                self.store.audit(debate_id, "participant_skipped", participant.id)
+                continue
+            if quorum_lost:
+                self.store.insert_turn(
+                    debate_id=debate_id,
+                    round_id=round_id,
+                    participant_id=participant.id,
+                    phase=phase,
+                    status=TurnStatus.skipped,
+                    prompt="skipped because fewer than two participants can still speak",
+                    error="council fell below two participants who can still speak",
                 )
                 self.store.audit(debate_id, "participant_skipped", participant.id)
                 continue
@@ -506,6 +534,25 @@ class Coordinator:
             own_prior=own,
             others=others,
         )
+
+
+def _failed_participant_ids(debate: Debate) -> set[str]:
+    return {
+        turn.participant_id
+        for rnd in debate.rounds
+        for turn in rnd.turns
+        if turn.status is TurnStatus.failed
+    }
+
+
+def _independent_author_ids(debate: Debate) -> set[str]:
+    return {
+        turn.participant_id
+        for rnd in debate.rounds
+        if rnd.phase is Phase.independent
+        for turn in rnd.turns
+        if turn.status is TurnStatus.complete
+    }
 
 
 def _short(exc: Exception) -> str:
