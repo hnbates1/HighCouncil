@@ -108,6 +108,10 @@ def main(argv=None):
             f"reserved_usd={debate.reserved_units:.6f}"
         )
         print(f"conservative_spend_usd={debate.spent_units:.6f}")
+        partial = debate.synthesis is not None and debate.synthesis.partial
+        if partial:
+            # Status only. Provider errors stay out of public Actions logs.
+            print("partial=true")
         if debate.synthesis:
             room.post(
                 {
@@ -118,7 +122,7 @@ def main(argv=None):
                     "synthesis": debate.synthesis.model_dump(mode="json"),
                 }
             )
-        return 0 if debate.status is DebateStatus.completed else 3
+        return 0 if debate.status is DebateStatus.completed and not partial else 3
     except net.TransportError as exc:
         # TransportError text is written to omit URLs, bodies, and credentials.
         print(f"Live run stopped: {exc}", file=sys.stderr)

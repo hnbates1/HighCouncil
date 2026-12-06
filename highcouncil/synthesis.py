@@ -2,7 +2,9 @@
 
 The verdict is not a vote. A position held by more participants is still only
 one position. Unresolved disagreements, minority positions, uncertainty, and
-each participant's claims are filled from the transcript.
+each participant's claims are filled from the transcript. A definitive
+verdict requires every participant to have finished every phase that ran.
+Agreement among a subset is not that verdict.
 """
 
 from collections import Counter
@@ -107,17 +109,44 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
             if concession and concession not in concessions:
                 concessions.append(concession)
 
-    everyone_answered = bool(debate.participants) and set(finals) == {
-        participant.id for participant in debate.participants
-    }
+    roster_finished = _roster_finished(debate)
+    had_dissent = bool(unresolved)
+    marked_partial = partial or not roster_finished
+    full_consensus = (
+        roster_finished
+        and not marked_partial
+        and len(distinct) == 1
+        and not remaining
+        and len(finals) >= 2
+    )
+    if not roster_finished:
+        note = (
+            "Not every participant completed every phase. "
+            "Missing turns are not agreement, and a subset cannot close the question."
+        )
+        if unresolved:
+            current = unresolved[0]
+            unresolved[0] = UnresolvedDisagreement(
+                issue=current.issue,
+                positions_by_participant=current.positions_by_participant,
+                why_unresolved=f"{current.why_unresolved} {note}",
+            )
+        else:
+            unresolved.append(
+                UnresolvedDisagreement(
+                    issue="final position on the question",
+                    positions_by_participant=dict(finals),
+                    why_unresolved=note,
+                )
+            )
     agreement: list[str] = []
-    if everyone_answered and len(distinct) == 1 and not remaining:
+    if full_consensus:
         agreement.append(next(iter(distinct)))
-    agreement.extend(concessions)
-    shared_claims = _shared_claim_text(claims)
-    for text in shared_claims:
-        if text not in agreement:
-            agreement.append(text)
+    if roster_finished:
+        agreement.extend(concessions)
+        for text in _shared_claim_text(claims):
+            if text not in agreement:
+                agreement.append(text)
 
     uncertainty = ["Self-reported confidence is not treated as evidence."]
     uncertainty.extend(f"assumption: {item}" for item in assumptions)
@@ -125,13 +154,18 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
         for claim in claim_group.claims:
             if claim.claim_type.value == "speculation":
                 uncertainty.append(f"speculation: {claim.text}")
-    if partial:
+    if marked_partial:
         uncertainty.append(
             "The record is partial. Missing turns or phases are not agreement."
         )
     if any(turn.status is TurnStatus.failed for rnd in debate.rounds for turn in rnd.turns):
         uncertainty.append(
-            "At least one participant turn failed and was skipped in later phases."
+            "At least one participant turn failed and was not retried. "
+            "A missing turn is not agreement."
+        )
+    if not roster_finished:
+        uncertainty.append(
+            "Not every participant finished every phase, so a subset cannot supply the verdict."
         )
     if unresolved:
         uncertainty.append("At least one disagreement remains unresolved.")
@@ -146,12 +180,10 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
         )
         uncertainty.extend(attribution)
 
-    if not everyone_answered or unresolved or len(distinct) != 1:
-        verdict = NO_DEFINITIVE_CONCLUSION
-    else:
-        verdict = next(iter(distinct))
-
-    summary = _summary(debate.question.text, len(answers), bool(unresolved), partial)
+    verdict = next(iter(distinct)) if full_consensus else NO_DEFINITIVE_CONCLUSION
+    summary = _summary(
+        debate.question.text, len(answers), full_consensus, had_dissent, marked_partial
+    )
     return Synthesis(
         summary=summary,
         points_of_agreement=agreement,
@@ -161,7 +193,7 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
         claims_by_participant=claims,
         assumptions=assumptions,
         verdict=verdict,
-        partial=partial,
+        partial=marked_partial,
     )
 
 
@@ -171,6 +203,24 @@ def _attribution_notes(debate: Debate) -> list[str]:
         if turn.attribution:
             notes.append(f"{turn.participant_id} {turn.phase.value}: {turn.attribution}")
     return notes
+
+
+def _roster_finished(debate: Debate) -> bool:
+    """True when every participant completed every phase that has a round."""
+
+    phases = {rnd.phase for rnd in debate.rounds}
+    if len(debate.participants) < 2 or not phases:
+        return False
+    for participant in debate.participants:
+        done = {
+            turn.phase
+            for rnd in debate.rounds
+            for turn in rnd.turns
+            if turn.participant_id == participant.id and turn.status is TurnStatus.complete
+        }
+        if not phases <= done:
+            return False
+    return True
 
 
 def _complete_turns(debate: Debate) -> list[Turn]:
@@ -200,13 +250,23 @@ def _shared_claim_text(groups: list[ParticipantClaims]) -> list[str]:
     return [text for text, count in seen.items() if count >= 2]
 
 
-def _summary(question: str, answers: int, unresolved: bool, partial: bool) -> str:
+def _summary(
+    question: str, answers: int, full_consensus: bool, had_dissent: bool, partial: bool
+) -> str:
     lead = "Partial record. " if partial else ""
-    outcome = (
-        "Positions diverge or a disagreement was kept, so there is no definitive conclusion."
-        if unresolved or answers == 0
-        else "Recorded final positions match, and nobody listed a remaining disagreement."
-    )
+    if full_consensus:
+        outcome = "Recorded final positions match, and nobody listed a remaining disagreement."
+    elif answers < 2:
+        outcome = (
+            "Fewer than two participants produced a complete answer, "
+            "so there is no definitive conclusion."
+        )
+    elif had_dissent:
+        outcome = (
+            "Positions diverge or a disagreement was kept, so there is no definitive conclusion."
+        )
+    else:
+        outcome = "There is no definitive conclusion."
     return (
         f"{lead}HighCouncil recorded {answers} independent answer(s) to: {question} "
         f"The outcome is not a vote. {outcome} "

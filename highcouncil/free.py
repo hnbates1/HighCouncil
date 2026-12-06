@@ -128,7 +128,8 @@ def run(argv=None, env=None, *, http=net.exchange, sleep=time.sleep, clock=time.
             f"reserved_units={debate.reserved_units:.6f}"
         )
         print(f"spend_units={debate.spent_units:.6f}")
-        if debate.status is not DebateStatus.completed:
+        partial = debate.synthesis is not None and debate.synthesis.partial
+        if debate.status is not DebateStatus.completed or partial:
             # Emit only redacted, bounded operational errors. Never print prompts,
             # question text, provider response bodies, or credentials in Actions logs.
             if debate.error:
@@ -148,6 +149,8 @@ def run(argv=None, env=None, *, http=net.exchange, sleep=time.sleep, clock=time.
                             f"phase={turn.phase.value} task_id={turn.request_id or turn.id}",
                             file=sys.stderr,
                         )
+        if partial:
+            print("partial=true")
         print(f"provider_calls={call_budget.used}")
         for rnd in debate.rounds:
             for turn in rnd.turns:
@@ -157,7 +160,7 @@ def run(argv=None, env=None, *, http=net.exchange, sleep=time.sleep, clock=time.
                     f"participant={turn.participant_id} phase={turn.phase.value} {turn.attribution}"
                 )
                 print(net.redact(line, secrets))
-        return 0 if debate.status is DebateStatus.completed else 3
+        return 0 if debate.status is DebateStatus.completed and not partial else 3
     except net.TransportError as exc:
         print(f"Free run stopped: {net.redact(str(exc), secrets)}", file=sys.stderr)
         return 1
