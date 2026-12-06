@@ -185,6 +185,11 @@ class TurnRequest(_Strict):
     prompt: str
     response_model: str
     tools_enabled: Literal[False] = False
+    # Populated by a model-routing adapter before the request is persisted.
+    # The council leader may choose only from these availability-checked IDs.
+    model_options: list[str] = Field(default_factory=list, max_length=8)
+    model_selector: str | None = None
+    budget_allowance: float = Field(default=0.0, ge=0)
 
 
 class TurnResult(_Strict):

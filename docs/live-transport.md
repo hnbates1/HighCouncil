@@ -36,19 +36,29 @@ lists OpenAI models and reads the Sense Lab room. It does not generate text and
 it does not wake Grok. It runs only from the default branch. Pull requests and
 labels do not start it.
 
-The OpenAI model is `gpt-6-luna`, Standard tier, reasoning off,
-no tools, at most 2048 output tokens per call and at most three OpenAI calls.
-Other models are deliberately not configurable without reviewing pricing bounds.
+Before each turn, the runner lists models available to the API key and intersects
+them with a reviewed allowlist. A low-cost OpenAI planning call chooses one
+available model and a reasoning effort (`none`, `low`, `medium`, or `high`). The
+chosen model answers with no tools and at most 2048 output tokens. Each turn stores
+the candidate list and allowance before any generation call, so a resumed task
+keeps its original choices. The model leader can choose only from options whose
+conservative maximum cost fits the remaining per-run budget.
 
-Budget units on this transport are USD, charged conservatively from the serialized
-request byte count plus 4096 tokens of allowance and the full output cap, using
-$0.25/M input and $1/M output. These exceed the documented Standard model rates as
-checked December 5, 2026, including cache-write premium. Input is capped at 100 KB,
-below the long-context premium threshold. This is a local conservative accounting
-bound, not an account billing limit; recheck prices if using this later. Ambiguous
-failures consume the full reservation. No automatic retries can repeat paid calls.
-If a completed response reports token usage that costs more than its reservation
-at these rates, the ledger stores the higher figure and a later call is refused.
+The default budget is $0.10 and the hard configured maximum is $1.00 per run.
+Accounting uses a 25% safety factor over the reviewed model rates, a conservative
+UTF-8 input estimate plus 4096 tokens of overhead, and the full output cap for
+both planning and answer calls. The run reserves against the highest-cost offered
+model. Usage reported by the API can raise the ledger charge, and the coordinator
+will stop before another call if the remaining budget is insufficient. This is an
+application-side spending bound based on reviewed prices and token limits, not an
+account billing limit; keep the model price table current. Ambiguous failures
+consume the full reservation and no automatic retry repeats paid calls.
+
+Grok still runs as the fixed `grok-highcouncil-architect` Sense Lab agent. The
+current webhook/Sense Lab integration does not expose a way to set that agent's
+underlying model, so model selection applies to OpenAI calls only. Configuring a
+different Grok model requires a supported selector in that external automation or
+a separate provider integration.
 
 For local use, set the same runtime variables and `HIGHCOUNCIL_ALLOW_PAID=true`,
 `HIGHCOUNCIL_BUDGET_USD=0.10`, and `HIGHCOUNCIL_QUESTION` securely, then:

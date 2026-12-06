@@ -92,8 +92,10 @@ def main(argv=None):
         lock = acquire_runner_lock(str(root / "runner-lock.db"))
         outbox = Outbox(str(root / "outbox.db"))
         store = DebateStore(sqlite_url_for_path(root / "debates.db"))
+        openai = OpenAIAdapter(outbox, os.environ["OPENAI_API_KEY"])
+        openai.discover_models()
         adapters = {
-            "openai": OpenAIAdapter(outbox, os.environ["OPENAI_API_KEY"]),
+            "openai": openai,
             "grok": GrokAdapter(
                 outbox, room, wake, agent_id=os.environ.get("GROK_SENSELAB_AGENT_ID", GROK_ID)
             ),
