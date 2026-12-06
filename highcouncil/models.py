@@ -193,6 +193,8 @@ class TurnResult(_Strict):
     cost_units: float = 0.0
     request_id: str | None = None
     error: str | None = None
+    # Which configured model produced raw_text. The participant id does not change.
+    attribution: str | None = None
 
 
 class Turn(_Strict):
@@ -209,6 +211,7 @@ class Turn(_Strict):
     reserved_units: float = 0.0
     request_id: str | None = None
     error: str | None = None
+    attribution: str | None = None
 
 
 class Round(_Strict):

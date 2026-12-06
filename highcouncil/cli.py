@@ -68,8 +68,10 @@ def _run_debate(args: argparse.Namespace) -> int:
     if not args.fake:
         write_text(
             sys.stderr,
-            "v0 has no paid provider. Re-run with --fake, or use --manual to relay prompts "
-            "through a subscription (see docs/manual-transport.md).",
+            "v0 has no paid provider. Re-run with --fake, use --manual to relay prompts "
+            "through a subscription (see docs/manual-transport.md), or run "
+            "python -m highcouncil.free for allowlisted free models "
+            "(see docs/free-adapter.md).",
         )
         return EXIT_ERROR
     if not args.question:
