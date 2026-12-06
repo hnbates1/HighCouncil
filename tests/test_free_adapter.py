@@ -524,7 +524,7 @@ def test_fallback_answer_stays_with_the_same_participant(outbox):
     store.engine.dispose()
 
 
-def test_private_cloud_seat_fails_before_any_call(outbox):
+def test_private_cloud_seat_failure_does_not_stop_local_participant(outbox):
     http = Scripted(lambda *_args: chat("gemini"))
     adapters = {
         "gemini": FreeAdapter(
@@ -545,8 +545,10 @@ def test_private_cloud_seat_fails_before_any_call(outbox):
             DebateLimits(max_rounds=1, budget_units=1),
         )
     )
-    assert debate.status is DebateStatus.failed
+    assert debate.status is DebateStatus.awaiting_participant
     assert http.calls == []
+    turns = debate.rounds[0].turns
+    assert [turn.status.value for turn in turns] == ["failed", "pending"]
     store.engine.dispose()
 
 
