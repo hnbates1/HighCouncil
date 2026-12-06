@@ -135,6 +135,12 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
         uncertainty.append("A stored turn could not be read and was left out of the synthesis.")
     if not answers:
         uncertainty.append("No complete answer was stored.")
+    attribution = _attribution_notes(debate)
+    if attribution:
+        uncertainty.append(
+            "The model that produced a turn is recorded and is not a new participant."
+        )
+        uncertainty.extend(attribution)
 
     if not everyone_answered or unresolved or len(distinct) != 1:
         verdict = NO_DEFINITIVE_CONCLUSION
@@ -153,6 +159,14 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
         verdict=verdict,
         partial=partial,
     )
+
+
+def _attribution_notes(debate: Debate) -> list[str]:
+    notes: list[str] = []
+    for turn in _complete_turns(debate):
+        if turn.attribution:
+            notes.append(f"{turn.participant_id} {turn.phase.value}: {turn.attribution}")
+    return notes
 
 
 def _complete_turns(debate: Debate) -> list[Turn]:

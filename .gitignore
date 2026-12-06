@@ -13,3 +13,5 @@ build/
 *.egg-info/
 .coverage
 htmlcov/
+.highcouncil-live/
+.highcouncil-free/

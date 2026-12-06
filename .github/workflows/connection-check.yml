@@ -1,0 +1,32 @@
+name: No-inference connection check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    # This file's own ref supplies the code. Skip every other ref so a branch
+    # that still has this guard cannot load secrets.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install -e .
+      - name: Check credentials without inference
+        env:
+          OPENAI_API_KEY: ${{ secrets.HIGHCOUNCIL_API }}
+          SENSELAB_API_KEY: ${{ secrets.SENSELAB_API_KEY }}
+          GROK_WEBHOOK_URL: ${{ secrets.GROK_WEBHOOK_URL }}
+          GROK_WEBHOOK_TOKEN: ${{ secrets.GROK_WEBHOOK_TOKEN }}
+          GROK_WEBHOOK_AUTH: ${{ vars.GROK_WEBHOOK_AUTH || 'standard' }}
+        run: python -m highcouncil.preflight

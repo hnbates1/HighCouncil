@@ -32,6 +32,18 @@ class Base(DeclarativeBase):
     pass
 
 
+def _ensure_turn_attribution(engine) -> None:
+    """Add the attribution column when an older debate file is opened."""
+
+    with engine.begin() as conn:
+        rows = conn.exec_driver_sql("PRAGMA table_info(turns)").fetchall()
+        if not rows:
+            return
+        names = {row[1] for row in rows}
+        if "attribution" not in names:
+            conn.exec_driver_sql("ALTER TABLE turns ADD COLUMN attribution TEXT")
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -85,6 +97,7 @@ class TurnRow(Base):
     reserved_units: Mapped[float] = mapped_column(Float, default=0.0)
     request_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attribution: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -130,6 +143,7 @@ class DebateStore:
             cursor.close()
 
         Base.metadata.create_all(self.engine)
+        _ensure_turn_attribution(self.engine)
         if db_path is not None:
             tighten_sqlite_file(Path(db_path))
         self._session = sessionmaker(bind=self.engine, expire_on_commit=False, future=True)
@@ -247,6 +261,7 @@ class DebateStore:
         cost_units: float = 0.0,
         error: str | None = None,
         turn_id: str | None = None,
+        attribution: str | None = None,
     ) -> str:
         turn_id = turn_id or uuid4().hex
         now = _now()
@@ -266,6 +281,7 @@ class DebateStore:
                     reserved_units=reserved_units,
                     request_id=request_id,
                     error=error,
+                    attribution=attribution,
                     created_at=now,
                 )
             )
@@ -288,6 +304,7 @@ class DebateStore:
         content: dict | None,
         actual_cost: float,
         error: str | None = None,
+        attribution: str | None = None,
     ) -> None:
         """Release this turn's reservation and record the actual cost once."""
 
@@ -307,6 +324,7 @@ class DebateStore:
             turn.raw_text = raw_text
             turn.content_json = json.dumps(content) if content is not None else None
             turn.error = error
+            turn.attribution = attribution
             debate.updated_at = _now()
             session.commit()
 
@@ -405,4 +423,5 @@ class DebateStore:
             reserved_units=row.reserved_units,
             request_id=row.request_id,
             error=row.error,
+            attribution=row.attribution,
         )

@@ -339,6 +339,7 @@ class Coordinator:
                 cost_units=actual,
                 turn_id=turn_id,
                 request_id=result.request_id,
+                attribution=result.attribution,
             )
         else:
             self.store.settle_turn(
@@ -348,7 +349,10 @@ class Coordinator:
                 raw_text=result.raw_text,
                 content=content,
                 actual_cost=actual,
+                attribution=result.attribution,
             )
+        if result.attribution:
+            self.store.audit(debate_id, "model_answered", f"{participant_id}: {result.attribution}")
         self.store.audit(debate_id, "turn_completed", f"{participant_id}:{phase.value}")
         return "complete"
 

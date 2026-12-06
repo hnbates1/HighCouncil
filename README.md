@@ -2,7 +2,7 @@
 
 HighCouncil runs a structured debate between independent participants. Each one answers before seeing the others, then critiques, then rebuts or revises. The synthesis keeps unresolved disagreements, minority positions, uncertainty, and the claims each participant made. It does not pick a winner by vote.
 
-v0 is a local Python package. It does not call a paid model API. The demo uses scripted participants. A human can also relay ChatGPT and Grok subscriptions through the manual queue (`docs/manual-transport.md`). SQLite is the source of truth. Senselab, if used, is an optional knowledge sink and is not imported here.
+v0 is a local Python package. The default demo uses scripted participants. A human can also relay ChatGPT and Grok subscriptions through the manual queue (`docs/manual-transport.md`). SQLite is the source of truth. The separately opted-in [live transport](docs/live-transport.md) connects the OpenAI Responses API to a Grok automation through Sense Lab, with a bounded API budget. The [free adapter](docs/free-adapter.md) is a separate opt-in runner for allowlisted no-cost providers (Gemini's OpenAI-compatible endpoint, loopback Ollama, and optional Groq or OpenRouter entries). Fake and manual modes still make no model calls.
 
 Supported platforms are Linux, macOS, and Windows. Tested Python versions are 3.12 and 3.14 (`requires-python` is `>=3.12`). There is no shell script. The entry point is `python -m highcouncil`, which works in Git Bash, PowerShell, and a Unix shell. Database files are private to the current user: mode 0600 on Linux and macOS, and a protected DACL for that user on Windows. SQLite does the file locking. The process does not use `fcntl`, `msvcrt`, or POSIX signals.
 
@@ -22,7 +22,7 @@ Useful environment variables (see `.env.example`):
 - `HIGHCOUNCIL_MAX_TURNS` — 1 to 64. Default 24.
 - `HIGHCOUNCIL_BUDGET_UNITS` — abstract cost ceiling. Default 100.
 
-Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those variables. Do not put API keys in the environment for v0; nothing reads a provider key.
+Flags `--max-rounds`, `--max-turns`, `--budget-units`, and `--db` override those variables. Fake and manual modes do not read provider API keys. The separate live runner uses the credentials and dollar budget described in `docs/live-transport.md`. The free runner is `python -m highcouncil.free`; its environment variables are in `docs/free-adapter.md`.
 
 ## Manual debate
 
@@ -50,6 +50,8 @@ python scripts/scan_secrets.py
 - `highcouncil/models.py` — questions, participants, turns, rounds, synthesis
 - `highcouncil/adapter.py` — transport interface
 - `highcouncil/adapters/manual.py` — subscription queue adapter
+- `highcouncil/adapters/free.py` — allowlisted free OpenAI-compatible adapter
+- `highcouncil/free.py` — opt-in runner for that adapter
 - `highcouncil/fake.py` — deterministic adapter
 - `highcouncil/store.py` — SQLAlchemy / SQLite
 - `highcouncil/knowledge.py` — `KnowledgeSink` and the null default
