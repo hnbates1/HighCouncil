@@ -97,9 +97,7 @@ class Coordinator:
                 first_failure or "no participant returned a complete response",
                 partial=True,
             )
-        return await self._finish(
-            debate_id, DebateStatus.completed, None, partial=failures
-        )
+        return await self._finish(debate_id, DebateStatus.completed, None, partial=failures)
 
     def _validate(self, participants: list[Participant]) -> None:
         if len(participants) < 2:
@@ -136,8 +134,7 @@ class Coordinator:
             if blocked:
                 continue
             if any(
-                prior.participant_id == participant.id
-                and prior.status is TurnStatus.failed
+                prior.participant_id == participant.id and prior.status is TurnStatus.failed
                 for rnd in debate.rounds
                 for prior in rnd.turns
             ):
@@ -513,3 +510,4 @@ class Coordinator:
 
 def _short(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"[:500]
+
