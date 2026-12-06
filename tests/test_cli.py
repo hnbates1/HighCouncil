@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from highcouncil.cli import main
+from highcouncil.cli import EXIT_LIMITED, main
 from highcouncil.models import Phase
 from highcouncil.store import DebateStore
 
@@ -38,6 +38,24 @@ def test_cli_without_fake_refuses_to_call_a_provider(capsys) -> None:
     captured = capsys.readouterr()
     assert code == 1
     assert "no paid provider" in captured.err
+
+
+def test_cli_turn_cap_exits_limited(tmp_path: Path, capsys) -> None:
+    code = main(
+        [
+            "debate",
+            "Turn cap",
+            "--fake",
+            "--max-turns",
+            "1",
+            "--db",
+            str(tmp_path / "cap.db"),
+        ]
+    )
+    captured = capsys.readouterr()
+    assert EXIT_LIMITED == 2
+    assert code == EXIT_LIMITED
+    assert "status=aborted_limits" in captured.out
 
 
 def test_cli_honors_max_rounds_from_the_environment(tmp_path: Path, monkeypatch, capsys) -> None:
