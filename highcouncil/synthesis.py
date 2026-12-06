@@ -155,9 +155,7 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
             if claim.claim_type.value == "speculation":
                 uncertainty.append(f"speculation: {claim.text}")
     if marked_partial:
-        uncertainty.append(
-            "The record is partial. Missing turns or phases are not agreement."
-        )
+        uncertainty.append("The record is partial. Missing turns or phases are not agreement.")
     if any(turn.status is TurnStatus.failed for rnd in debate.rounds for turn in rnd.turns):
         uncertainty.append(
             "At least one participant turn failed and was not retried. "

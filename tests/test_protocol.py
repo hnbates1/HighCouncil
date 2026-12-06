@@ -255,9 +255,7 @@ def test_debate_fails_when_every_participant_fails(tmp_path: Path) -> None:
     assert debate.synthesis.verdict == NO_DEFINITIVE_CONCLUSION
     assert HOSTILE not in debate.synthesis.model_dump_json()
     assert all(
-        turn.status.value in {"failed", "skipped"}
-        for rnd in debate.rounds
-        for turn in rnd.turns
+        turn.status.value in {"failed", "skipped"} for rnd in debate.rounds for turn in rnd.turns
     )
     _assert_not_retried(adapters["alpha"], [Phase.independent.value])
     _assert_not_retried(adapters["beta"], [Phase.independent.value])

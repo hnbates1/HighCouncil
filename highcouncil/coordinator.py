@@ -150,8 +150,7 @@ class Coordinator:
             if blocked:
                 continue
             if any(
-                prior.participant_id == participant.id
-                and prior.status is TurnStatus.failed
+                prior.participant_id == participant.id and prior.status is TurnStatus.failed
                 for rnd in debate.rounds
                 for prior in rnd.turns
             ):
