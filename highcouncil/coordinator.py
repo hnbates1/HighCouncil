@@ -83,7 +83,23 @@ class Coordinator:
             outcome = await self._run_phase(debate_id, index, phase)
             if outcome != "done":
                 return self.store.load(debate_id)
-        return await self._finish(debate_id, DebateStatus.completed, None, partial=False)
+        debate = self.store.load(debate_id)
+        turns = [turn for rnd in debate.rounds for turn in rnd.turns]
+        failures = any(turn.status is TurnStatus.failed for turn in turns)
+        first_failure = next(
+            (turn.error for turn in turns if turn.status is TurnStatus.failed and turn.error),
+            None,
+        )
+        if not any(turn.status is TurnStatus.complete for turn in turns):
+            return await self._finish(
+                debate_id,
+                DebateStatus.failed,
+                first_failure or "no participant returned a complete response",
+                partial=True,
+            )
+        return await self._finish(
+            debate_id, DebateStatus.completed, None, partial=failures
+        )
 
     def _validate(self, participants: list[Participant]) -> None:
         if len(participants) < 2:
@@ -111,21 +127,30 @@ class Coordinator:
             if turn is not None and turn.status in {TurnStatus.complete, TurnStatus.skipped}:
                 continue
             if turn is not None and turn.status is TurnStatus.failed:
-                await self._finish(
-                    debate_id,
-                    DebateStatus.failed,
-                    turn.error or "turn failed",
-                    partial=True,
-                )
-                return "stop"
+                continue
             if turn is not None and turn.status is TurnStatus.pending:
                 outcome = await self._poll_turn(debate_id, participant.adapter_key, turn)
                 if outcome == "pending":
                     saw_pending = True
-                elif outcome == "failed":
-                    return "stop"
                 continue
             if blocked:
+                continue
+            if any(
+                prior.participant_id == participant.id
+                and prior.status is TurnStatus.failed
+                for rnd in debate.rounds
+                for prior in rnd.turns
+            ):
+                self.store.insert_turn(
+                    debate_id=debate_id,
+                    round_id=round_id,
+                    participant_id=participant.id,
+                    phase=phase,
+                    status=TurnStatus.skipped,
+                    prompt="skipped after an earlier participant error",
+                    error="participant skipped after an earlier turn failed",
+                )
+                self.store.audit(debate_id, "participant_skipped", participant.id)
                 continue
             if not self.gate.allow(participant.id):
                 self.store.insert_turn(
@@ -143,8 +168,6 @@ class Coordinator:
                 saw_pending = True
             elif outcome in {"budget", "limits"}:
                 blocked = outcome
-            elif outcome == "failed":
-                return "stop"
         if saw_pending:
             self.store.set_status(debate_id, DebateStatus.awaiting_participant)
             self.store.audit(debate_id, "awaiting_participant", phase.value)
@@ -249,7 +272,7 @@ class Coordinator:
                 actual_cost=actual,
                 error=_short(exc),
             )
-            await self._finish(debate_id, DebateStatus.failed, _short(exc), partial=True)
+            self.store.audit(debate_id, "turn_failed", _short(exc))
             return "failed"
         applied = await self._apply_result(
             debate_id,
@@ -396,7 +419,6 @@ class Coordinator:
                 error=error,
             )
         self.store.audit(debate_id, "turn_failed", error)
-        await self._finish(debate_id, DebateStatus.failed, error, partial=True)
 
     async def _fail_new(
         self,
@@ -421,7 +443,6 @@ class Coordinator:
             turn_id=turn_id,
         )
         self.store.audit(debate_id, "turn_failed", _short(exc))
-        await self._finish(debate_id, DebateStatus.failed, _short(exc), partial=True)
 
     async def _finish(
         self,
