@@ -49,7 +49,13 @@ class Outbox:
         if existing is None:
             return False
         original = TurnRequest.model_validate_json(existing["request"])
-        if original.prompt != request.prompt or existing["cost"] != cost:
+        if (
+            original.prompt != request.prompt
+            or existing["cost"] != cost
+            or original.model_options != request.model_options
+            or original.model_selector != request.model_selector
+            or original.budget_allowance != request.budget_allowance
+        ):
             raise ValueError("outbox task configuration changed")
         return True
 

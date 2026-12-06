@@ -76,7 +76,24 @@ class Services:
     def http(self, method, url, headers, body=None):
         data = json.loads(body) if body else None
         self.calls.append((method, url, headers, data))
+        if url == "https://api.openai.com/v1/models":
+            return {"data": [{"id": "gpt-6-luna"}, {"id": "gpt-6.2-astra"}]}
         if url == "https://api.openai.com/v1/responses":
+            if data["text"]["format"]["name"] == "model_plan":
+                return {
+                    "status": "completed",
+                    "output": [
+                        {
+                            "type": "message",
+                            "content": [
+                                {
+                                    "type": "output_text",
+                                    "text": json.dumps({"model": "gpt-6-luna", "effort": "none"}),
+                                }
+                            ],
+                        }
+                    ],
+                }
             phase = data["text"]["format"]["name"]
             body = {
                 "status": self.openai_status,
@@ -132,7 +149,9 @@ def adapters(box, services):
 def test_complete_three_phase_debate_uses_room_and_retains_dissent(outbox):
     services = Services()
     store = DebateStore("sqlite:///:memory:")
-    coordinator = Coordinator(store, adapters(outbox, services))
+    attached = adapters(outbox, services)
+    attached["openai"].discover_models()
+    coordinator = Coordinator(store, attached)
     debate = asyncio.run(
         drive(
             coordinator,
@@ -153,7 +172,7 @@ def test_complete_three_phase_debate_uses_room_and_retains_dissent(outbox):
     assert len(debate.synthesis.claims_by_participant) == 2
     assert 0 < debate.spent_units < 0.1
     assert debate.reserved_units == 0
-    assert len([c for c in services.calls if "openai.com" in c[1]]) == 3
+    assert len([c for c in services.calls if c[1].endswith("/responses")]) == 6
     assert len([c for c in services.calls if "grok.example" in c[1]]) == 3
     tasks = [json.loads(m["content"]) for m in services.messages if m.get("agent_id") == RUNNER_ID]
     assert "openai unique position" not in tasks[0]["prompt"]
@@ -181,16 +200,18 @@ def test_openai_is_not_called_until_pending_is_saved_and_budget_reserved(outbox)
 def test_cost_rejection_prevents_openai_call(outbox):
     services = Services()
     store = DebateStore("sqlite:///:memory:")
+    attached = adapters(outbox, services)
+    attached["openai"].discover_models()
     debate = asyncio.run(
         drive(
-            Coordinator(store, adapters(outbox, services)),
+            Coordinator(store, attached),
             "budget",
             DebateLimits(budget_units=0.000001),
             interval=0,
         )
     )
     assert debate.status is DebateStatus.aborted_budget
-    assert not any("api.openai.com" in call[1] for call in services.calls)
+    assert not any(call[1].endswith("/responses") for call in services.calls)
     store.engine.dispose()
 
 
@@ -206,7 +227,7 @@ def test_openai_completion_survives_outbox_reopen(tmp_path):
     try:
         second = adapters(box, services)["openai"]
         assert asyncio.run(second.poll(pending.request_id)) == result
-        assert len(services.calls) == 1
+        assert len(services.calls) == 2
         # Coordinator lost its pending write and generated another turn id.
         same = asyncio.run(second.request_turn(turn().model_copy(update={"turn_id": "new"})))
         assert same.request_id == pending.request_id
@@ -235,7 +256,7 @@ def test_incomplete_openai_fails_without_retry(outbox, status):
     result = asyncio.run(adapter.poll(task))
     assert result.status == "failed"
     assert asyncio.run(adapter.poll(task)) == result
-    assert len(services.calls) == 1
+    assert len(services.calls) == 2
 
 
 def test_strict_openai_schema_and_no_native_memory_or_tools():
@@ -246,6 +267,51 @@ def test_strict_openai_schema_and_no_native_memory_or_tools():
     assert "assumptions" in schema["required"]
     assert "support" in schema["$defs"]["Claim"]["required"]
     assert "default" not in json.dumps(schema)
+
+
+def test_leader_selects_only_available_affordable_model_and_attributes_it(outbox):
+    services = Services()
+    adapter = adapters(outbox, services)["openai"]
+    available = adapter.discover_models()
+    request = adapter.prepare_request(turn(), 0.1)
+    assert request.model_options
+    assert set(request.model_options) <= available
+    assert "gpt-6.2-astra" not in request.model_options
+    task = asyncio.run(adapter.request_turn(request)).request_id
+    result = asyncio.run(adapter.poll(task))
+    assert result.status == "complete"
+    assert result.attribution == "gpt-6-luna (none; selected by gpt-6-luna)"
+
+
+def test_leader_rejects_unavailable_or_over_budget_choice(outbox):
+    services = Services()
+    adapter = adapters(outbox, services)["openai"]
+    adapter.discover_models()
+    prepared = adapter.prepare_request(turn(), 0.01)
+    task = asyncio.run(adapter.request_turn(prepared)).request_id
+
+    def invalid_plan(method, url, headers, body=None):
+        data = json.loads(body)
+        if data["text"]["format"]["name"] == "model_plan":
+            return {
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": json.dumps({"model": "gpt-6.2-astra", "effort": "high"}),
+                            }
+                        ],
+                    }
+                ],
+            }
+        raise AssertionError("inference must not follow an invalid plan")
+
+    adapter.http = invalid_plan
+    result = asyncio.run(adapter.poll(task))
+    assert result.status == "failed"
 
 
 def pending_grok(box):
@@ -419,7 +485,7 @@ def test_reported_usage_above_reservation_stops_the_next_openai_call(outbox):
     )
     assert debate.status is DebateStatus.aborted_budget
     assert debate.spent_units > 0.05
-    assert len([call for call in services.calls if "api.openai.com" in call[1]]) == 1
+    assert len([call for call in services.calls if call[1].endswith("/responses")]) == 2
     store.engine.dispose()
 
 

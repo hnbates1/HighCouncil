@@ -13,6 +13,7 @@ continues. The machine does not add rounds when a participant keeps
 changing position, and it does not retry a failed payload.
 """
 
+import math
 from uuid import uuid4
 
 from highcouncil.adapter import AllowAllGate, ParticipantAdapter, ParticipationGate
@@ -210,11 +211,43 @@ class Coordinator:
             prompt=prompt,
             response_model=phase.value,
         )
+        spent, reserved = self.store.budget_state(debate_id)
+        available_budget = max(0.0, debate.limits.budget_units - spent - reserved)
+        prepare = getattr(adapter, "prepare_request", None)
+        if prepare is not None:
+            try:
+                request = prepare(request, available_budget)
+            except Exception as exc:
+                await self._fail_new(
+                    debate_id,
+                    round_id,
+                    participant.id,
+                    phase,
+                    turn_id,
+                    prompt,
+                    0.0,
+                    exc,
+                )
+                return "failed"
         try:
             estimate = float(adapter.estimate_cost(request))
         except Exception as exc:
             await self._fail_new(
                 debate_id, round_id, participant.id, phase, turn_id, prompt, 0.0, exc
+            )
+            return "failed"
+        if not math.isfinite(estimate):
+            if estimate == math.inf:
+                return "budget"
+            await self._fail_new(
+                debate_id,
+                round_id,
+                participant.id,
+                phase,
+                turn_id,
+                prompt,
+                0.0,
+                ValueError("negative cost estimate"),
             )
             return "failed"
         if estimate < 0:
@@ -229,7 +262,6 @@ class Coordinator:
                 ValueError("negative cost estimate"),
             )
             return "failed"
-        spent, reserved = self.store.budget_state(debate_id)
         guard = BudgetGuard(debate.limits.budget_units)
         if not guard.allows(spent, reserved, estimate):
             return "budget"
