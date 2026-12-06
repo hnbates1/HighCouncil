@@ -163,6 +163,9 @@ def outbox(tmp_path):
 
 def test_production_allowlist_refuses_unverified_and_priced_models():
     assert "gemini-4-hydrogen" not in GEMINI_MODELS
+    assert "gemini-2.5-flash" not in GEMINI_MODELS
+    assert "gemini-2.5-flash-lite" not in GEMINI_MODELS
+    assert "gemini-2.5-pro" not in GEMINI_MODELS
     assert GROQ_MODELS == frozenset()
     assert not PRODUCTION_ALLOWLIST.permits("groq", "openai/gpt-oss-20b")
     assert not PRODUCTION_ALLOWLIST.permits("gemini", "gemini-4-hydrogen")
@@ -372,7 +375,7 @@ def test_server_error_falls_back_once(outbox):
     assert len([call for call in http.calls if call["url"] == GEMINI_URL]) == 1
     raw = outbox.db.execute("SELECT result FROM tasks").fetchone()[0]
     assert GEMINI_KEY not in raw
-    assert "fallback_from=gemini/gemini-2.5-flash" in result.attribution
+    assert "fallback_from=gemini/gemini-3.8-flash" in result.attribution
 
 
 def test_redaction_keeps_keys_out_of_errors_and_repr(outbox, tmp_path):
