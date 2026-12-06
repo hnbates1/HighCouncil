@@ -28,8 +28,19 @@ from highcouncil.adapters.free import (
     roster_from_env,
 )
 from highcouncil.coordinator import Coordinator
-from highcouncil.free import run
-from highcouncil.models import DebateLimits, DebateStatus, Participant, Phase, TurnRequest
+from highcouncil.free import diagnostic_lines, failure_code, run
+from highcouncil.models import (
+    Debate,
+    DebateLimits,
+    DebateStatus,
+    Participant,
+    Phase,
+    Question,
+    Round,
+    Turn,
+    TurnRequest,
+    TurnStatus,
+)
 from highcouncil.outbox import Outbox
 from highcouncil.sqliteutil import sqlite_url_for_path
 from highcouncil.store import DebateStore
@@ -586,6 +597,10 @@ def test_runner_actions_roster_prints_attribution_without_the_key(tmp_path, caps
     assert GEMINI_KEY not in captured.out
     assert GEMINI_KEY not in captured.err
     assert "Should dissent" not in captured.out
+    assert "Should dissent" not in captured.err
+    assert "provider_calls=2" in captured.out
+    assert "failure=" not in captured.err
+    assert "turn_failure" not in captured.err
     blob = b"".join(path.read_bytes() for path in (tmp_path / "state").rglob("*") if path.is_file())
     assert GEMINI_KEY.encode() not in blob
     debate_id = captured.out.split("debate_id=", 1)[1].split()[0]
@@ -726,5 +741,265 @@ def test_workflow_is_manual_default_branch_and_pinned():
     assert "actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065" in text
     assert "secrets.GEMINI_API_KEY" in text
     assert "contents: read" in text
+    assert "upload-artifact" not in text
+    assert "actions/upload" not in text
     live = (root / ".github/workflows/live-debate.yml").read_text(encoding="utf-8")
     assert "actions/checkout@11d5960a326750d5838078e36cf38b85af677262" in live
+
+
+QUESTION = "Should the public log keep this exact question?"
+POISON = "POISON_ANSWER_TEXT_SHOULD_NOT_PRINT"
+OBFUSCATED_KEY = "g%65mini-test-key"
+
+
+def _debate(status, turns, error=None):
+    return Debate(
+        id="debate",
+        question=Question(id="q", text=QUESTION),
+        participants=[
+            Participant(id="gemini", label="Gemini", adapter_key="gemini"),
+            Participant(id="gemini-lite", label="Gemini Lite", adapter_key="gemini-lite"),
+        ],
+        status=status,
+        limits=DebateLimits(max_rounds=1, max_turns=12, budget_units=1),
+        rounds=[
+            Round(id="round", debate_id="debate", index=1, phase=Phase.independent, turns=turns)
+        ],
+        error=error,
+    )
+
+
+def _turn(**kwargs):
+    fields = {
+        "id": "a" * 32,
+        "debate_id": "debate",
+        "round_index": 1,
+        "phase": Phase.independent,
+        "participant_id": "gemini",
+        "status": TurnStatus.failed,
+        "prompt": f"{QUESTION}\n{POISON}",
+        "raw_text": POISON,
+        "error": None,
+    }
+    fields.update(kwargs)
+    return Turn(**fields)
+
+
+def test_failure_codes_drop_prompts_keys_and_urls():
+    leaked = (
+        "ValidationError: 1 validation error for IndependentAnswer\n"
+        f"input_value='{POISON}' prompt={QUESTION} "
+        "url=https://generativelanguage.googleapis.com/v1beta/models/"
+        f"gemini-2.5-flash:generateContent?key={GEMINI_KEY} "
+        f"alt={OBFUSCATED_KEY} Authorization: Bearer {GEMINI_KEY}"
+    )
+    huge = f"RuntimeError: {QUESTION} {POISON} ?key={OBFUSCATED_KEY}\n" + ("x" * 50_000)
+    smuggled = f"no free provider returned a phase response (gemini HTTP 429; {QUESTION})"
+    codes = {
+        "validation": failure_code(leaked),
+        "runtime": failure_code(huge),
+        "value": failure_code(f"ValueError: {QUESTION}"),
+        "smuggled": failure_code(smuggled),
+        "cap": failure_code("CallCapError: free provider call cap reached"),
+        "poison_cap": failure_code(f"CallCapError: {POISON}"),
+        "transport": failure_code(f"TransportError: dial {GEMINI_KEY} timed out"),
+        "credential": failure_code("missing or malformed credential"),
+        "providers": failure_code(
+            "no free provider returned a phase response "
+            "(gemini HTTP 429; gemini invalid phase response)"
+        ),
+    }
+    assert codes["validation"] == "invalid_phase"
+    assert codes["runtime"] == "runtime_failure"
+    assert codes["value"] == "unclassified"
+    assert codes["smuggled"] == "unclassified"
+    assert codes["cap"] == "call_cap"
+    assert codes["poison_cap"] == "unclassified"
+    assert codes["transport"] == "transport_failed"
+    assert codes["credential"] == "malformed_credential"
+    assert codes["providers"] == "provider_exhausted:gemini=http_429,gemini=invalid_phase"
+    for code in codes.values():
+        assert QUESTION not in code
+        assert POISON not in code
+        assert GEMINI_KEY not in code
+        assert OBFUSCATED_KEY not in code
+        assert "?key=" not in code
+        assert "\n" not in code
+        assert len(code) <= 180
+
+
+def test_diagnostic_lines_withhold_content_and_bound_the_log():
+    task = "ab" * 32
+    pending = diagnostic_lines(
+        _debate(
+            DebateStatus.awaiting_participant,
+            [
+                _turn(
+                    status=TurnStatus.pending,
+                    participant_id="gemini-lite",
+                    request_id=task,
+                    prompt=QUESTION,
+                    raw_text=POISON,
+                ),
+                _turn(
+                    id="b" * 32,
+                    participant_id=QUESTION,
+                    request_id=QUESTION,
+                    status=TurnStatus.pending,
+                ),
+            ],
+        )
+    )
+    pending_text = "\n".join(pending)
+    assert pending == [
+        f"pending participant=gemini-lite phase=independent task_id={task}",
+        "pending participant=withheld phase=independent task_id=withheld",
+    ]
+    assert QUESTION not in pending_text
+    assert POISON not in pending_text
+
+    poison_error = (
+        f"RuntimeError: {QUESTION} answer={POISON} ?key={GEMINI_KEY}\nforged provider_calls=999"
+    )
+    failed_text = "\n".join(
+        diagnostic_lines(
+            _debate(
+                DebateStatus.failed,
+                [
+                    _turn(
+                        status=TurnStatus.complete,
+                        attribution="provider=gemini model=gemini-2.5-flash",
+                        raw_text="Gemini unique position",
+                        error=None,
+                    ),
+                    _turn(id="c" * 32, participant_id="gemini-lite", error=poison_error),
+                ],
+                error=poison_error,
+            )
+        )
+    )
+    assert "failure=runtime_failure" in failed_text
+    assert (
+        "turn_failure participant=gemini-lite phase=independent error=runtime_failure"
+        in failed_text
+    )
+    for secret in (
+        QUESTION,
+        POISON,
+        GEMINI_KEY,
+        "?key=",
+        "Gemini unique position",
+        "provider_calls=999",
+    ):
+        assert secret not in failed_text
+
+    bounded = diagnostic_lines(
+        _debate(
+            DebateStatus.failed,
+            [
+                _turn(id=f"{index:032x}", participant_id="gemini", error="turn failed")
+                for index in range(20)
+            ],
+            error="turn failed",
+        )
+    )
+    assert bounded[-1] == "diagnostics_truncated=1"
+    assert len(bounded) == 17
+    assert sum(len(line) for line in bounded) < 4000
+
+
+def test_runner_failure_log_hides_exception_content_and_keeps_the_record(tmp_path, capsys):
+    def handler(_url, _headers, body):
+        prompt = body["messages"][-1]["content"]
+        if "Gemini Lite" in prompt:
+            raise RuntimeError(
+                "POST https://generativelanguage.googleapis.com/v1beta/openai/"
+                f"chat/completions?key={GEMINI_KEY}&alt={OBFUSCATED_KEY} "
+                f"Authorization: Bearer {GEMINI_KEY} "
+                f"prompt={QUESTION} answer={POISON}\nprovider_calls=999"
+            )
+        assert QUESTION in prompt
+        return chat("Gemini", phase_of(prompt))
+
+    http = Scripted(handler)
+    code = run(
+        ["--state-dir", str(tmp_path / "state"), "--max-rounds", "1"],
+        {
+            "GEMINI_API_KEY": GEMINI_KEY,
+            "HIGHCOUNCIL_QUESTION": QUESTION,
+            "HIGHCOUNCIL_FREE_ROSTER": "actions",
+            "HIGHCOUNCIL_BUDGET_UNITS": "1",
+        },
+        http=http,
+        sleep=lambda _seconds: None,
+        clock=lambda: 0.0,
+    )
+    captured = capsys.readouterr()
+    blob = captured.out + captured.err
+    assert code == 3
+    assert "status=failed" in captured.out
+    assert "spend_units=0.000000" in captured.out
+    assert "provider_calls=2" in captured.out
+    assert "failure=runtime_failure" in captured.err
+    assert (
+        "turn_failure participant=gemini-lite phase=independent error=runtime_failure"
+        in captured.err
+    )
+    assert "participant=gemini phase=independent provider=gemini model=gemini-2.5-flash" in (
+        captured.out
+    )
+    for secret in (
+        QUESTION,
+        POISON,
+        GEMINI_KEY,
+        OBFUSCATED_KEY,
+        "?key=",
+        "Bearer",
+        "Authorization",
+        "provider_calls=999",
+        "Gemini unique position",
+        "Gemini claim",
+    ):
+        assert secret not in blob
+    assert len(captured.err) < 2000
+    assert len(http.calls) == 2
+    debate_id = captured.out.split("debate_id=", 1)[1].split()[0]
+    store = DebateStore(sqlite_url_for_path(tmp_path / "state" / "debates.db"))
+    try:
+        debate = store.load(debate_id)
+    finally:
+        store.engine.dispose()
+    assert debate.spent_units == 0
+    assert debate.status is DebateStatus.failed
+    by_id = {turn.participant_id: turn for rnd in debate.rounds for turn in rnd.turns}
+    assert by_id["gemini"].status is TurnStatus.complete
+    assert "Gemini unique position" in (by_id["gemini"].raw_text or "")
+    assert debate.synthesis is not None
+    assert debate.synthesis.method == "coordinator_record_not_a_vote"
+    claims = debate.synthesis.claims_by_participant
+    assert [item.participant_id for item in claims] == ["gemini"]
+    assert claims[0].claims[0].text == "Gemini claim"
+
+
+def test_runner_transport_failure_prints_a_code_not_the_key(tmp_path, capsys):
+    def handler(*_args):
+        raise AssertionError("provider was called")
+
+    code = run(
+        ["--state-dir", str(tmp_path / "state")],
+        {
+            "GEMINI_API_KEY": f"bad {GEMINI_KEY}",
+            "HIGHCOUNCIL_QUESTION": QUESTION,
+            "HIGHCOUNCIL_FREE_ROSTER": "actions",
+        },
+        http=Scripted(handler),
+        sleep=lambda _seconds: None,
+        clock=lambda: 0.0,
+    )
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err.strip() == "Free run stopped: malformed_credential"
+    assert QUESTION not in captured.out
+    assert QUESTION not in captured.err
+    assert GEMINI_KEY not in captured.out
+    assert GEMINI_KEY not in captured.err
