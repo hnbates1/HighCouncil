@@ -130,7 +130,10 @@ from debate/participant/phase. An outbox marks sends before transmission and
 records results before settlement; completed polls and resume cannot respend.
 An interruption during an external send stops as uncertain instead of guessing
 whether the provider received it. Webhook sends also are not automatically
-retried. Read failures currently fail closed and require operator inspection.
+retried. Temporary network failures and HTTP 408, 429, 500, 502, 503 or 504
+while collecting a room reply remain pending until the existing task deadline.
+Only read-only GETs are retried by the normal polling loop. Invalid envelopes,
+truncated windows, other HTTP errors and expired reads still fail closed.
 HTTPS redirects are refused; errors omit secret URLs, credentials and bodies.
 
 Only the coordinator's structured synthesis is generated. Elections, admission
