@@ -43,7 +43,8 @@ one available model and a reasoning effort that model accepts (`none`, `low`,
 GPT-6.1 Sol, GPT-6.2 Sol, and GPT-6.2 Astra reject `none` with HTTP 400. The
 chosen model answers with no tools and at most 2048 output tokens. Each turn stores
 the candidate list and allowance before any generation call, so a resumed task
-keeps its original choices. The model leader can choose only from options whose
+keeps its original choices. A task queued before those fields existed stays on
+the fixed `gpt-6-luna` call its reservation already approved. The model leader can choose only from options whose
 conservative maximum cost fits the remaining per-run budget.
 
 The default budget is $0.10 and the hard configured maximum is $1.00 per run.

@@ -312,8 +312,28 @@ class OpenAIAdapter:
             return self.outbox.finish(request_id, failure)
         # Only calls that were started are charged. The pre-call reservation still
         # covers the strongest offered model, and settlement releases the rest.
-        paid_so_far = 0.0
+        # A task queued before routing fields existed has neither, and its stored
+        # cost is the one fixed-model call. Do not fail it or add a planner call.
+        legacy = not request.model_options and request.model_selector is None
+        paid_so_far = cost if legacy else 0.0
         try:
+            if legacy:
+                inference = await self._send(phase_payload(request, MODEL, "none"))
+                actual = charged_usd(
+                    inference.get("usage") if isinstance(inference, dict) else None,
+                    cost,
+                    MODEL,
+                )
+                paid_so_far = actual
+                parsed = parse_phase_payload(request.phase, self._text(inference))
+                complete = TurnResult(
+                    status="complete",
+                    raw_text=parsed.model_dump_json(),
+                    cost_units=actual,
+                    request_id=request_id,
+                    attribution=f"{MODEL} (none; fixed model)",
+                )
+                return self.outbox.finish(request_id, complete)
             if (
                 not request.model_options
                 or request.model_selector not in request.model_options

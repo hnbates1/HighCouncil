@@ -391,6 +391,21 @@ def test_planner_effort_follows_the_selector_when_luna_is_absent(outbox):
     assert all(body["service_tier"] == "default" for body in bodies)
 
 
+def test_legacy_queued_task_stays_on_the_fixed_model(outbox):
+    services = Services()
+    adapter = adapters(outbox, services)["openai"]
+    task_id = outbox.enqueue(turn(), 0.02, 3600)
+    result = asyncio.run(adapter.poll(task_id))
+    assert result.status == "complete"
+    assert result.attribution == "gpt-6-luna (none; fixed model)"
+    assert result.cost_units == 0.02
+    responses = [call for call in services.calls if call[1].endswith("/responses")]
+    assert len(responses) == 1
+    assert responses[0][3]["model"] == "gpt-6-luna"
+    assert responses[0][3]["reasoning"]["effort"] == "none"
+    assert responses[0][3]["text"]["format"]["name"] != "model_plan"
+
+
 def test_rate_table_and_effort_table_name_the_same_models():
     from highcouncil.adapters.openai import MODEL_EFFORTS, MODEL_RATES
 
