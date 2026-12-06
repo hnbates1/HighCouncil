@@ -55,7 +55,7 @@ Google's Gemini API Additional Terms, effective 2026-03-23, say that unpaid serv
 
 > When you use Unpaid Services, including, for example, Google AI Studio and the unpaid quota on Gemini API, Google uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products and services and machine learning technologies, including Google's enterprise features, products, and services, consistent with our Privacy Policy.
 
-Human reviewers may read, annotate, and process API input and output. The terms say not to submit sensitive, confidential, or personal information to unpaid services. The pricing page marks "Used to improve our products" as Yes on the free tier of the models above.
+Human reviewers may read, annotate, and process API input and output. The terms say not to submit sensitive, confidential, or personal information to unpaid services. The same terms say that in the European Economic Area, Switzerland, and the United Kingdom, the paid-service data-use rules apply to unpaid quota as well. The pricing page marks "Used to improve our products" as Yes on the free tier of the models above. The runner does not try to detect the caller's region. It treats every Gemini call as unpaid-tier data unless the private marker blocks the call.
 
 The runner will not send a prompt to Gemini, Groq, or OpenRouter when either of these is set:
 
