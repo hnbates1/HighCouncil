@@ -72,7 +72,7 @@ A fallback switch is stored on the turn as `attribution`, for example `provider=
 
 ## Limits
 
-- Keys are read from the environment and passed as `Authorization` headers. They are not written to the outbox, the debate database, or the process output. Errors are passed through `net.redact`.
+- Keys are read from the environment and passed as `Authorization` headers. They are not written to the outbox or the process output. Adapter errors are passed through `net.redact` before they are stored. The runner does not print those stored strings. It prints a code from a fixed list, so a provider exception cannot carry a prompt, an answer, a header, or a `?key=` URL into the Actions log.
 - `HIGHCOUNCIL_FREE_CALL_CAP` defaults to 24 HTTP attempts for the whole run (ceiling 64), shared by both seats. Hitting it fails the turn.
 - Each provider waits at least 2 seconds between calls from this process. That floor is ours; it is not a quota copied from a provider page. On HTTP 429 the adapter sleeps `Retry-After` when that value is a non-negative number of seconds no greater than 30, then retries. A missing or unparsable `Retry-After` uses 2, then 4 seconds. At most three attempts are made for a 429. A larger `Retry-After` blocks that provider for the rest of the run instead of sleeping. Groq documents `retry-after` in seconds on 429.
 - Timeouts, connection failures, and other HTTP statuses are not retried on the same provider. The outbox has already claimed the send; an interruption fails the task as uncertain rather than sending it again.
@@ -93,7 +93,7 @@ python -m highcouncil.free --max-rounds 1
 python -m highcouncil.free --resume DEBATE_ID --max-rounds 1
 ```
 
-State is private SQLite under `.highcouncil-free`. One process holds that directory. The runner prints status, a zero spend line, and attribution. It does not print the question, prompts, or answers.
+State is private SQLite under `.highcouncil-free`. One process holds that directory. The runner prints status, a zero spend line, the provider call count, and attribution. If the debate did not complete, it also prints allowlisted failure codes and pending task ids (at most 16 lines, then `diagnostics_truncated=1`). It does not print the question, prompts, answers, raw exception text, or credentials. A stored error that matches no code is `unclassified`.
 
 ## GitHub Actions
 
