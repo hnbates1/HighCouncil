@@ -215,4 +215,3 @@ def claims_of(synthesis: Synthesis, participant_id: str) -> list[Claim]:
         if group.participant_id == participant_id:
             return list(group.claims)
     return []
-
