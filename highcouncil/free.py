@@ -138,7 +138,8 @@ def run(argv=None, env=None, *, http=net.exchange, sleep=time.sleep, clock=time.
                     if turn.error:
                         print(
                             f"turn_failure participant={turn.participant_id} "
-                            f"phase={turn.phase.value} error={net.redact(turn.error, secrets)[:300]}",
+                            f"phase={turn.phase.value} "
+                            f"error={net.redact(turn.error, secrets)[:300]}",
                             file=sys.stderr,
                         )
                     elif turn.status.value == "pending":
