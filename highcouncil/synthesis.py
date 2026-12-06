@@ -127,7 +127,11 @@ def build_synthesis(debate: Debate, *, partial: bool) -> Synthesis:
                 uncertainty.append(f"speculation: {claim.text}")
     if partial:
         uncertainty.append(
-            "The debate ended before every phase finished. Missing rounds are not agreement."
+            "The record is partial. Missing turns or phases are not agreement."
+        )
+    if any(turn.status is TurnStatus.failed for rnd in debate.rounds for turn in rnd.turns):
+        uncertainty.append(
+            "At least one participant turn failed and was skipped in later phases."
         )
     if unresolved:
         uncertainty.append("At least one disagreement remains unresolved.")
