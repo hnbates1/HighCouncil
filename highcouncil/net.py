@@ -15,6 +15,10 @@ class TransportError(RuntimeError):
     pass
 
 
+class TransientReadError(TransportError):
+    """A read-only request can be retried within the caller's deadline."""
+
+
 def https_url(value: str) -> str:
     try:
         parsed = urllib.parse.urlsplit(value)
@@ -219,8 +223,14 @@ def request(
     except urllib.error.HTTPError as exc:
         code = exc.code
         exc.close()
+        if method == "GET" and code in {408, 429, 500, 502, 503, 504}:
+            raise TransientReadError(f"temporary HTTP read failure ({code})") from None
         raise TransportError(f"HTTP request rejected ({code})") from None
-    except (OSError, ValueError, urllib.error.URLError):
+    except OSError:
+        if method == "GET":
+            raise TransientReadError("temporary network read failure") from None
+        raise TransportError("request failed; delivery may be uncertain") from None
+    except ValueError:
         raise TransportError(
             "request failed or response was invalid; delivery may be uncertain"
         ) from None

@@ -632,3 +632,58 @@ def test_redirect_and_oversize_response_fail_without_exposing_content(monkeypatc
     )
     with pytest.raises(net.TransportError, match="size limit"):
         net.request("GET", "https://example.com", {})
+
+
+def test_grok_recovers_transient_room_read_without_resending(outbox, monkeypatch):
+    services, adapter, task_id, task = pending_grok(outbox)
+    original = adapter.room.messages
+    attempts = 0
+
+    def flaky_read(since):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise net.TransientReadError("temporary read failure")
+        return original(since)
+
+    monkeypatch.setattr(adapter.room, "messages", flaky_read)
+    assert asyncio.run(adapter.poll(task_id)).status == "pending"
+    services.reply(task)
+    assert asyncio.run(adapter.poll(task_id)).status == "complete"
+    assert attempts == 2
+    posts = [call for call in services.calls if call[0] == "POST"]
+    assert len(posts) == 2  # One room task and one webhook wake.
+
+
+def test_grok_permanent_room_read_failure_is_terminal(outbox, monkeypatch):
+    _services, adapter, task_id, _task = pending_grok(outbox)
+
+    def fail_read(_since):
+        raise net.TransportError("invalid discussion envelope")
+
+    monkeypatch.setattr(adapter.room, "messages", fail_read)
+    assert asyncio.run(adapter.poll(task_id)).status == "failed"
+
+
+def test_grok_response_read_finishing_after_expiry_fails(outbox, monkeypatch):
+    services, adapter, task_id, task = pending_grok(outbox)
+    services.reply(task)
+    expiry = outbox.get(task_id)["expires"]
+    timestamps = iter((expiry - 1, expiry + 1))
+    monkeypatch.setattr("highcouncil.adapters.grok.time.time", lambda: next(timestamps, expiry + 1))
+    result = asyncio.run(adapter.poll(task_id))
+    assert result.status == "failed"
+    assert "deadline" in result.error
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_transient_http_error_is_retryable_only_for_get(monkeypatch, method):
+    from urllib.error import HTTPError
+
+    def unavailable(*args, **kwargs):
+        raise HTTPError("https://example.com", 503, "Unavailable", {}, None)
+
+    monkeypatch.setattr(net.urllib.request.OpenerDirector, "open", unavailable)
+    with pytest.raises(net.TransportError) as caught:
+        net.request(method, "https://example.com", {})
+    assert isinstance(caught.value, net.TransientReadError) == (method == "GET")

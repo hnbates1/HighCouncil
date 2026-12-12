@@ -91,9 +91,17 @@ class GrokAdapter:
             # Untrusted room text is an answer only after the outbound task is durable.
             if row["stage"] != "waiting":
                 return self._fail(request_id, UNCERTAIN)
-            messages = await asyncio.to_thread(
-                self.room.messages, row["created"] - CLOCK_SKEW_SECONDS
-            )
+            try:
+                messages = await asyncio.to_thread(
+                    self.room.messages, row["created"] - CLOCK_SKEW_SECONDS
+                )
+            except net.TransientReadError:
+                # Only collection is retried, never the room post or webhook wake.
+                if time.time() >= row["expires"]:
+                    return self._fail(request_id, "Grok response deadline exceeded")
+                return TurnResult(status="pending", request_id=request_id)
+            if time.time() >= row["expires"]:
+                return self._fail(request_id, "Grok response deadline exceeded")
             candidates = []
             for message in messages:
                 if not isinstance(message, dict):
